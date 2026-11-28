@@ -25,6 +25,23 @@ void main() {
     expect(payees(filterRowsByCategoryAndNote(rows, null, ' LUNCH ')), ['A']);
   });
 
+  test('searches the name too, so "kiki" finds kiki', () {
+    final mixed = [
+      {'payee': 'kiki', 'note': ''},
+      {'payee': 'jana', 'note': 'paid back kiki'},
+      {'source': 'Kiki rent', 'note': ''},
+      {'payee': 'bakery', 'note': 'bread'},
+    ];
+    expect(filterRowsByCategoryAndNote(mixed, null, 'KIKI'), hasLength(3));
+  });
+
+  test('note shown beside the name drops the UPI tail', () {
+    expect(rowNote({'note': ' egg '}), 'egg');
+    expect(rowNote({'note': 'Lunch · UPI · Google Pay · shop@okaxis'}), 'Lunch');
+    expect(rowNote({'note': 'UPI · Google Pay · shop@okaxis'}), 'UPI');
+    expect(rowNote({}), '');
+  });
+
   test('category and note together', () {
     expect(payees(filterRowsByCategoryAndNote(rows, 'Food', 'tea')), ['C']);
     expect(filterRowsByCategoryAndNote(rows, 'Fuel', 'tea'), isEmpty);

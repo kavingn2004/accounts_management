@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../core/supabase_config.dart';
 import '../../core/theme.dart';
+import 'growth_logo.dart';
 
 /// Email + password sign in / sign up against Supabase Auth. Shown before the
 /// PIN gate whenever the app is configured for cloud sync and no user is signed
@@ -15,8 +16,41 @@ class LoginScreen extends ConsumerStatefulWidget {
   ConsumerState<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends ConsumerState<LoginScreen> {
+class _LoginScreenState extends ConsumerState<LoginScreen>
+    with SingleTickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
+
+  /// Plays the logo entrance once when the screen opens.
+  late final _intro =
+      AnimationController(vsync: this, duration: GrowthLogo.duration);
+  bool _introStarted = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_introStarted) return;
+    _introStarted = true;
+    // Reduce Motion: show everything at once.
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _intro.value = 1;
+    } else {
+      _intro.forward();
+    }
+  }
+
+  /// [child] fading and sliding up over [interval] of the entrance.
+  Widget _appear(Interval interval, Widget child) {
+    final a = CurvedAnimation(parent: _intro, curve: interval);
+    return FadeTransition(
+      opacity: a,
+      child: SlideTransition(
+        position:
+            Tween(begin: const Offset(0, 0.15), end: Offset.zero).animate(a),
+        child: child,
+      ),
+    );
+  }
+
   final _email = TextEditingController();
   final _password = TextEditingController();
 
@@ -29,6 +63,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   void dispose() {
     _email.dispose();
     _password.dispose();
+    _intro.dispose();
     super.dispose();
   }
 
@@ -56,7 +91,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         if (res.session == null && mounted) {
           setState(() {
             _isSignUp = false;
-            _info = 'Account created. Check your email to confirm, then sign in.';
+            _info =
+                'Account created. Check your email to confirm, then sign in.';
           });
         }
       } else {
@@ -86,105 +122,110 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      width: 44,
-                      height: 44,
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: context.colors.surface,
-                        border: Border.all(color: context.colors.border),
-                        borderRadius: BorderRadius.circular(AppTheme.rCard),
-                      ),
-                      child: Icon(Icons.account_balance_wallet_outlined,
-                          size: 22, color: context.colors.accent),
-                    ),
-                  ),
+                  Center(child: GrowthLogo(animation: _intro)),
                   const SizedBox(height: 12),
-                  Text('Accounflow', style: context.text.headlineMedium),
+                  _appear(
+                    GrowthTimeline.name,
+                    Text('Accounflow',
+                        textAlign: TextAlign.center,
+                        style: context.text.headlineMedium),
+                  ),
                   const SizedBox(height: 4),
-                  Text(
-                    _isSignUp ? 'Create your account.' : 'Sign in to your books.',
-                    style: context.text.bodyMedium
-                        ?.copyWith(color: context.colors.textSecondary),
-                  ),
-                  const SizedBox(height: 32),
-                  TextFormField(
-                    controller: _email,
-                    keyboardType: TextInputType.emailAddress,
-                    autofillHints: const [AutofillHints.email],
-                    decoration: const InputDecoration(
-                      labelText: 'Email',
-                      prefixIcon: Icon(Icons.mail_outline),
+                  _appear(
+                    GrowthTimeline.tagline,
+                    Text(
+                      _isSignUp
+                          ? 'Create your account.'
+                          : 'Sign in to your books.',
+                      textAlign: TextAlign.center,
+                      style: context.text.bodyMedium
+                          ?.copyWith(color: context.colors.textSecondary),
                     ),
-                    validator: (v) {
-                      final t = (v ?? '').trim();
-                      if (t.isEmpty) return 'Enter your email';
-                      if (!t.contains('@') || !t.contains('.')) {
-                        return 'Enter a valid email';
-                      }
-                      return null;
-                    },
                   ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _password,
-                    obscureText: true,
-                    autofillHints: const [AutofillHints.password],
-                    decoration: const InputDecoration(
-                      labelText: 'Password',
-                      prefixIcon: Icon(Icons.lock_outline),
-                    ),
-                    onFieldSubmitted: (_) => _submit(),
-                    validator: (v) {
-                      if ((v ?? '').isEmpty) return 'Enter your password';
-                      if (_isSignUp && (v ?? '').length < 6) {
-                        return 'Use at least 6 characters';
-                      }
-                      return null;
-                    },
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(_error!,
-                        style: context.text.labelMedium
-                            ?.copyWith(color: context.colors.negative)),
-                  ],
-                  if (_info != null) ...[
-                    const SizedBox(height: 12),
-                    Text(_info!,
-                        style: context.text.labelMedium
-                            ?.copyWith(color: context.colors.positive)),
-                  ],
-                  const SizedBox(height: 32),
-                  FilledButton(
-                    onPressed: _busy ? null : _submit,
-                    child: _busy
-                        ? SizedBox(
-                            height: 20,
-                            width: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: context.colors.onButtonFill,
-                            ),
-                          )
-                        : Text(_isSignUp ? 'Create account' : 'Sign in'),
-                  ),
-                  const SizedBox(height: 16),
-                  Align(
-                    alignment: Alignment.center,
-                    child: TextButton(
-                      onPressed: _busy
-                          ? null
-                          : () => setState(() {
-                                _isSignUp = !_isSignUp;
-                                _error = null;
-                                _info = null;
-                              }),
-                      child: Text(_isSignUp
-                          ? 'Already have an account? Sign in'
-                          : "Don't have an account? Create account"),
+                  _appear(
+                    GrowthTimeline.form,
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        const SizedBox(height: 32),
+                        TextFormField(
+                          controller: _email,
+                          keyboardType: TextInputType.emailAddress,
+                          autofillHints: const [AutofillHints.email],
+                          decoration: const InputDecoration(
+                            labelText: 'Email',
+                            prefixIcon: Icon(Icons.mail_outline),
+                          ),
+                          validator: (v) {
+                            final t = (v ?? '').trim();
+                            if (t.isEmpty) return 'Enter your email';
+                            if (!t.contains('@') || !t.contains('.')) {
+                              return 'Enter a valid email';
+                            }
+                            return null;
+                          },
+                        ),
+                        const SizedBox(height: 12),
+                        TextFormField(
+                          controller: _password,
+                          obscureText: true,
+                          autofillHints: const [AutofillHints.password],
+                          decoration: const InputDecoration(
+                            labelText: 'Password',
+                            prefixIcon: Icon(Icons.lock_outline),
+                          ),
+                          onFieldSubmitted: (_) => _submit(),
+                          validator: (v) {
+                            if ((v ?? '').isEmpty) return 'Enter your password';
+                            if (_isSignUp && (v ?? '').length < 6) {
+                              return 'Use at least 6 characters';
+                            }
+                            return null;
+                          },
+                        ),
+                        if (_error != null) ...[
+                          const SizedBox(height: 12),
+                          Text(_error!,
+                              style: context.text.labelMedium
+                                  ?.copyWith(color: context.colors.negative)),
+                        ],
+                        if (_info != null) ...[
+                          const SizedBox(height: 12),
+                          Text(_info!,
+                              style: context.text.labelMedium
+                                  ?.copyWith(color: context.colors.positive)),
+                        ],
+                        const SizedBox(height: 32),
+                        FilledButton(
+                          onPressed: _busy ? null : _submit,
+                          child: _busy
+                              ? SizedBox(
+                                  height: 20,
+                                  width: 20,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: context.colors.onButtonFill,
+                                  ),
+                                )
+                              : Text(_isSignUp ? 'Create account' : 'Sign in'),
+                        ),
+                        const SizedBox(height: 16),
+                        Align(
+                          alignment: Alignment.center,
+                          child: TextButton(
+                            onPressed: _busy
+                                ? null
+                                : () => setState(() {
+                                      _isSignUp = !_isSignUp;
+                                      _error = null;
+                                      _info = null;
+                                    }),
+                            child: Text(_isSignUp
+                                ? 'Already have an account? Sign in'
+                                : "Don't have an account? Create account"),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],

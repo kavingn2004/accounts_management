@@ -65,6 +65,23 @@ void main() {
     });
   });
 
+  group('knownPayees', () {
+    test('newest name wins, one per UPI ID or number, old notes still read', () {
+      final list = knownPayees([
+        // newest first, as the repository returns them
+        {'payee': 'Ravi Stores', 'upi_to': 'ravi@okaxis'},
+        {'payee': 'Ravi', 'upi_to': 'RAVI@okaxis'},
+        {'payee': 'Amma', 'note': 'Home · UPI · Google Pay · 9876543210'},
+        {'payee': 'shop@ybl', 'upi_to': 'shop@ybl'},
+        {'payee': 'Rent', 'note': 'Landlord'},
+      ]);
+      expect([for (final k in list) '${k.name}|${k.to}|${k.phone}'], [
+        'Ravi Stores|ravi@okaxis|false',
+        'Amma|9876543210|true',
+      ]);
+    });
+  });
+
   group('handoffUri', () {
     final shop = parseUpiQr('upi://pay?pa=shop@okaxis&pn=Ravi%20Stores')!;
 
@@ -180,6 +197,8 @@ void main() {
       expect(row['payee'], 'Amma');
       expect(row['amount'], 500);
       expect(row['note'], 'Home · UPI · Google Pay · 9876543210');
+      expect(row['upi_to'], '9876543210');
+      expect(knownPayees(store.read('expenses')).single.name, 'Amma');
     });
 
     test('Shortcut link can carry category and note', () async {

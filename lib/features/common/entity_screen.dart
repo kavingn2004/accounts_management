@@ -58,18 +58,31 @@ List<Json> filterRowsByDate(List<Json> rows, DateTimeRange? range) {
   }).toList();
 }
 
-/// Keep rows in [category] (null = every category) whose note contains
-/// [note], ignoring case (empty = every note).
+/// Keep rows in [category] (null = every category) whose name (payee for
+/// expenses, source for income) or note contains [search], ignoring case
+/// (empty = every row). Typing "kiki" finds every entry for kiki.
 @visibleForTesting
 List<Json> filterRowsByCategoryAndNote(
-    List<Json> rows, String? category, String note) {
-  final q = note.trim().toLowerCase();
+    List<Json> rows, String? category, String search) {
+  final q = search.trim().toLowerCase();
   if (category == null && q.isEmpty) return rows;
   return rows.where((r) {
     if (category != null && r['category'] != category) return false;
-    return q.isEmpty ||
-        (r['note'] ?? '').toString().toLowerCase().contains(q);
+    if (q.isEmpty) return true;
+    return [r['payee'], r['source'], r['note']]
+        .any((v) => (v ?? '').toString().toLowerCase().contains(q));
   }).toList();
+}
+
+/// The note to show beside a row's name: what the user wrote, without the
+/// "UPI · Google Pay · shop@okaxis" tail a UPI payment adds (a UPI payment
+/// with no note of its own shows just "UPI").
+@visibleForTesting
+String rowNote(Json r) {
+  final note = (r['note'] ?? '').toString().trim();
+  if (note.startsWith('UPI · ')) return 'UPI';
+  final i = note.indexOf(' · UPI · ');
+  return i < 0 ? note : note.substring(0, i);
 }
 
 /// Newest `date` first. Rows on the same day keep the most recently added one
@@ -1586,8 +1599,18 @@ class _EntityScreenState extends ConsumerState<EntityScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Text(
-                  cfg.titleOf(r),
+                Text.rich(
+                  TextSpan(children: [
+                    TextSpan(text: cfg.titleOf(r)),
+                    // Income / expenses: the note right after the name.
+                    if (_categories != null && rowNote(r).isNotEmpty)
+                      TextSpan(
+                        text: ' · ${rowNote(r)}',
+                        style: TextStyle(
+                            color: c.textSecondary,
+                            fontWeight: FontWeight.w400),
+                      ),
+                  ]),
                   style: context.text.titleMedium,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -1809,7 +1832,7 @@ class _EntityScreenState extends ConsumerState<EntityScreen> {
             flex: 3,
             child: TextField(
               decoration: const InputDecoration(
-                labelText: 'Search note',
+                labelText: 'Search name or note',
                 isDense: true,
                 prefixIcon: Icon(Icons.search, size: 20),
               ),

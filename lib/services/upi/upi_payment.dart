@@ -12,7 +12,8 @@ import '../../data/local_store.dart';
 /// Payment apps a UPI payment can be handed to.
 enum UpiApp {
   gpay('Google Pay'),
-  amazonPay('Amazon Pay');
+  amazonPay('Amazon Pay'),
+  paytm('Paytm');
 
   const UpiApp(this.label);
   final String label;
@@ -111,6 +112,8 @@ Uri handoffUri(UpiApp app, UpiQr qr, double amount) {
     // UPI link and iOS opens whichever UPI app claims it; swap in Amazon's own
     // scheme once it is confirmed on a device.
     UpiApp.amazonPay => 'upi://pay?$query',
+    // shortcut: Paytm's app link as used on Android; unconfirmed on iOS.
+    UpiApp.paytm => 'paytmmp://pay?$query',
   });
 }
 
@@ -145,6 +148,7 @@ class UpiRecorder {
       'payee': qr.name,
       if (category != null) 'category': category,
       'note': _note(note, 'UPI · ${app.label} · ${qr.vpa}'),
+      'to': qr.vpa,
       'at': DateTime.now().millisecondsSinceEpoch,
     }));
     final opened = await launch(handoffUri(app, qr, paid));
@@ -169,6 +173,7 @@ class UpiRecorder {
       amount: (p['amount'] as num).toDouble(),
       payee: p['payee'] as String,
       category: p['category'] as String?,
+      to: p['to'] as String?,
       note: p['note'] as String,
     );
     await store.setPendingUpi(null);
@@ -204,6 +209,7 @@ class UpiRecorder {
     required String payee,
     String? category,
     required String note,
+    String? to,
   }) async {
     final account = store.upiAccount;
     final row = {
@@ -212,6 +218,8 @@ class UpiRecorder {
       if (category != null) 'category': category,
       if (account != null) 'account': account,
       'note': note,
+      // The UPI ID or number paid, so its name can be filled in next time.
+      if (to != null) 'upi_to': to,
       'date': isoDate(DateTime.now()),
     };
     await recordAction(
@@ -235,4 +243,36 @@ class RecordedUpi {
 
   /// History entry to undo it with; null when the repository keeps no history.
   final String? historyId;
+}
+
+/// Someone paid before by UPI ID or mobile number, with the name used then.
+class KnownPayee {
+  const KnownPayee({required this.to, required this.name, required this.phone});
+
+  /// UPI ID or 10-digit number.
+  final String to;
+  final String name;
+  final bool phone;
+
+  UpiQr get payee => parsePayee(to, name)!;
+}
+
+/// People paid before, most recent first, one per UPI ID / number. Read from
+/// the expenses themselves (`upi_to`, or the UPI ID at the end of the note on
+/// rows saved before `upi_to` existed), so it follows the user's data to
+/// every device. A payee whose name was never typed (name == ID) is skipped.
+List<KnownPayee> knownPayees(List<Json> expenses) {
+  final seen = <String>{};
+  final out = <KnownPayee>[];
+  for (final r in expenses) {
+    var to = (r['upi_to'] ?? '').toString();
+    if (to.isEmpty) to = (r['note'] ?? '').toString().split(' · ').last;
+    final p = parsePayee(to, '');
+    if (p == null) continue;
+    final name = (r['payee'] ?? '').toString().trim();
+    if (!seen.add(p.vpa.toLowerCase())) continue;
+    if (name.isEmpty || name == p.vpa) continue;
+    out.add(KnownPayee(to: p.vpa, name: name, phone: p.phone));
+  }
+  return out;
 }

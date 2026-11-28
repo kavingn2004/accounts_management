@@ -44,6 +44,10 @@ dev_dependencies:
 flutter:
   uses-material-design: true
 
+  # The logo mark the Pay coin flies out of (cropped from assets/icon/logo.png).
+  assets:
+    - assets/icon/mark.png
+
   # Bundled as static TTFs (not google_fonts) so the app renders offline and
   # never fetches a typeface at first paint.
   fonts:

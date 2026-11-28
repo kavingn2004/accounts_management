@@ -84,19 +84,19 @@ void main() {
     // date chip comes before the category filter's own "All".
     await tester.tap(find.text('All').first);
     await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('Salary'), 200,
+    await tester.scrollUntilVisible(find.text('Salary · Monthly pay'), 200,
         scrollable: find
             .descendant(
                 of: find.byType(RefreshIndicator),
                 matching: find.byType(Scrollable))
             .first);
 
-    expect(find.text('Salary'), findsOneWidget);
+    expect(find.text('Salary · Monthly pay'), findsOneWidget);
 
     // Rows are newest-date first, so Salary (dated weeks ago) isn't the top
     // row. Open the menu on its own row.
     final salaryRow = find.ancestor(
-        of: find.text('Salary'), matching: find.byType(Row)).first;
+        of: find.text('Salary · Monthly pay'), matching: find.byType(Row)).first;
     await tester.ensureVisible(salaryRow);
     await tester.pumpAndSettle();
     await tester.tap(
@@ -107,7 +107,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Delete'));
     await tester.pumpAndSettle();
 
-    expect(find.text('Salary'), findsNothing);
+    expect(find.text('Salary · Monthly pay'), findsNothing);
   });
 
   testWidgets('alerts: view list and add a custom alert', (tester) async {

@@ -30,6 +30,7 @@
 	<array>
 		<string>gpay</string>
 		<string>upi</string>
+		<string>paytmmp</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>

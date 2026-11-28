@@ -51,6 +51,7 @@
       --boot-text: #1F1E1C;
       --boot-muted: #6B655C;
       --boot-accent: #B85536;
+      --boot-gold: #E2B04A;
     }
     @media (prefers-color-scheme: dark) {
       :root {
@@ -60,6 +61,7 @@
         --boot-text: #EDE9E3;
         --boot-muted: #A39C92;
         --boot-accent: #D97757;
+        --boot-gold: #E8BC5C;
       }
     }
 
@@ -81,70 +83,79 @@
     /* Faded out but not yet removed: must not swallow taps meant for the app. */
     #boot.boot--done { opacity: 0; pointer-events: none; }
 
-    #boot .boot__mark {
-      width: 76px;
-      height: 76px;
-      border-radius: 20px;
-      background: var(--boot-surface);
-      border: 1px solid var(--boot-border);
+    /* Logo on a looping gold "growth line" — the same line the sign-in
+       screen opens with (lib/features/auth/growth_logo.dart), so loading
+       carries straight on into sign-in. */
+    /* Everything is sized from --logo, so the logo is big on a phone
+       (≈125px on an iPhone 13) and the line keeps its proportions. */
+    #boot { --logo: clamp(104px, 32vw, 140px); }
+    #boot .boot__stage {
+      position: relative;
+      width: calc(var(--logo) * 2.684);
+      height: calc(var(--logo) * 1.105);
       display: flex;
       align-items: center;
       justify-content: center;
-      overflow: hidden;
     }
-    #boot .boot__mark img { width: 100%; height: 100%; object-fit: cover; }
+    #boot .boot__line {
+      position: absolute; left: 0; top: calc(var(--logo) * .079);
+      width: 100%; height: calc(var(--logo) * .947); overflow: visible;
+    }
+    #boot .boot__line path {
+      fill: none; stroke: var(--boot-gold); stroke-width: 3;
+      stroke-linecap: round; stroke-linejoin: round;
+      stroke-dasharray: 100;
+      animation: boot-grow 1.8s ease-in-out infinite;
+    }
+    #boot .boot__line .boot__head { fill: var(--boot-gold); stroke: none; animation: boot-head 1.8s ease-in-out infinite; }
+    @keyframes boot-grow {
+      0%       { stroke-dashoffset: 100; opacity: 1; }
+      55%      { stroke-dashoffset: 0;   opacity: 1; }
+      85%, 100% { stroke-dashoffset: 0;  opacity: 0; }
+    }
+    @keyframes boot-head { 0%, 50% { opacity: 0; } 58% { opacity: 1; } 85%, 100% { opacity: 0; } }
+
+    #boot .boot__mark {
+      position: relative;
+      width: var(--logo);
+      height: var(--logo);
+      border-radius: calc(var(--logo) * .26);
+      overflow: hidden;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, .22);
+    }
+    #boot .boot__mark img { width: 100%; height: 100%; object-fit: cover; display: block; }
 
     #boot .boot__name {
       font-family: Georgia, "Times New Roman", serif;
-      font-size: 25px;
+      font-size: clamp(26px, 8vw, 32px);
       letter-spacing: .2px;
       color: var(--boot-text);
     }
 
-    /* Indeterminate bar: a track with a sliding fill. Deliberately a bar and
-       not a spinner — it echoes the app's own progress bars. */
-    #boot .boot__track {
-      position: relative;
-      width: 132px;
-      height: 3px;
-      border-radius: 999px;
-      background: var(--boot-border);
-      overflow: hidden;
-    }
-    #boot .boot__track::after {
-      content: "";
-      position: absolute;
-      inset: 0 auto 0 0;
-      width: 42%;
-      border-radius: 999px;
-      background: var(--boot-accent);
-      animation: boot-slide 1.15s ease-in-out infinite;
-    }
-    /* The fill is 42% of the track, so a full sweep is ~138% of its own width.
-       Stopping at 240% keeps it on the track for most of the cycle instead of
-       leaving a long empty beat at each end. */
-    @keyframes boot-slide {
-      0%   { transform: translateX(-100%); }
-      100% { transform: translateX(240%); }
-    }
-
     #boot .boot__label {
-      font-size: 12.5px;
+      font-size: clamp(12.5px, 3.6vw, 14px);
       letter-spacing: .3px;
       color: var(--boot-muted);
     }
 
     @media (prefers-reduced-motion: reduce) {
       #boot { transition: none; }
-      #boot .boot__track::after { animation: none; width: 100%; }
+      #boot .boot__line path { animation: none; stroke-dashoffset: 0; }
+      #boot .boot__line .boot__head { animation: none; }
     }
   </style>
 </head>
 <body>
   <div id="boot" role="status" aria-live="polite" aria-label="Loading Accounflow">
-    <div class="boot__mark"><img src="icons/Icon-192.png" alt="" /></div>
+    <div class="boot__stage">
+      <svg class="boot__line" viewBox="0 0 204 72" aria-hidden="true">
+        <path pathLength="100" d="M4 64 L44 52 L74 58 L110 36 L140 40 L196 6"/>
+        <path class="boot__head" d="M196 6 L184 6 L193 15 Z"/>
+      </svg>
+      <!-- Flutter copies assets/icon/mark.png here at build time. -->
+      <div class="boot__mark"><img src="assets/assets/icon/mark.png" alt="" /></div>
+    </div>
     <div class="boot__name">Accounflow</div>
-    <div class="boot__track"></div>
     <div class="boot__label">Loading&hellip;</div>
   </div>
 

@@ -111,6 +111,12 @@ final categoriesProvider =
   return allCategories(categoryDefaults[table] ?? const [], custom, rows);
 });
 
+/// People paid by UPI ID or number before, newest first, for name fill-in.
+final knownPayeesProvider = FutureProvider<List<KnownPayee>>((ref) async {
+  ref.watch(dataRevisionProvider);
+  return knownPayees(await ref.watch(repoProvider).list('expenses'));
+});
+
 /// Bumped when a UPI payment is recorded or undone outside the Expenses
 /// screen, so that screen (if open) shows it without a pull-to-refresh.
 final upiRecordedProvider = StateProvider<int>((ref) => 0);

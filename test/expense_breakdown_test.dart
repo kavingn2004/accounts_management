@@ -1,6 +1,7 @@
 import 'package:accounts_app/core/formatters.dart';
 import 'package:accounts_app/core/theme.dart';
 import 'package:accounts_app/data/finance_repository.dart';
+import 'package:accounts_app/features/dashboard/analytics.dart';
 import 'package:accounts_app/features/dashboard/dashboard_screen.dart';
 import 'package:accounts_app/services/providers.dart';
 import 'package:flutter/material.dart';
@@ -205,5 +206,23 @@ void main() {
     // read as an all-time list.
     expect(find.text('3 entries · this month'), findsOneWidget);
     expect(find.text(money(1200)), findsOneWidget);
+  });
+
+  test('groups by category, falling back to payee when there is none', () {
+    final today = _today();
+    final slices = buildExpenseBreakdown(Period.month, [
+      {'payee': 'bakery', 'category': 'Food', 'amount': 100, 'date': today},
+      {'payee': 'hotel', 'category': 'Food', 'amount': 200, 'date': today},
+      {'payee': 'kiki', 'category': 'Friends', 'amount': 350, 'date': today},
+      {'payee': 'office', 'amount': 60, 'date': today},
+    ]);
+    expect([for (final s in slices) '${s.label}=${s.value}'],
+        ['Friends=350.0', 'Food=300.0', 'office=60.0']);
+    expect(
+        expensesInSlice(Period.month, [
+          {'payee': 'bakery', 'category': 'Food', 'amount': 100, 'date': today},
+          {'payee': 'kiki', 'category': 'Friends', 'amount': 350, 'date': today},
+        ], 'Food').single['payee'],
+        'bakery');
   });
 }

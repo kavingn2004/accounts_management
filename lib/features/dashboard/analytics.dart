@@ -95,12 +95,18 @@ List<Bucket> buildBuckets(Period p, List<Json> income, List<Json> expenses) {
   return buckets;
 }
 
-/// The breakdown bar an expense row belongs to. Shared by the totals and the
-/// drill-down so a row can never be counted under one label and listed under
-/// another.
-String expenseSliceKey(Json r) => (r['payee'] ?? 'Unlabelled').toString();
+/// The breakdown bar an expense row belongs to: its category, or its payee
+/// when it has none (so uncategorised spending still shows by name rather
+/// than as one opaque lump). Shared by the totals and the drill-down so a
+/// row can never be counted under one label and listed under another.
+String expenseSliceKey(Json r) {
+  final category = (r['category'] ?? '').toString().trim();
+  if (category.isNotEmpty) return category;
+  return (r['payee'] ?? 'Unlabelled').toString();
+}
 
-/// Expense totals grouped by payee within the period, largest first.
+/// Expense totals grouped by category (see [expenseSliceKey]) within the
+/// period, largest first.
 ///
 /// Every payee is returned — no "Other" catch-all. The dashboard shows the
 /// first few and lets the user expand to the full list, so rolling the tail
@@ -120,7 +126,7 @@ List<BreakdownSlice> buildExpenseBreakdown(Period p, List<Json> expenses) {
 }
 
 /// The individual expenses behind one breakdown bar — same period window, same
-/// payee — newest first. Their amounts sum to that bar's value.
+/// category (or payee) — newest first. Their amounts sum to that bar's value.
 List<Json> expensesInSlice(Period p, List<Json> expenses, String label) {
   final now = DateTime.now();
   final rows = expenses.where((r) {

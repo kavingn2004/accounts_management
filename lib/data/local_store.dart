@@ -23,6 +23,11 @@ class LocalStore {
   /// Recent user actions for the History screen (see [HistoryLog]).
   static const _historyKey = 'history_log';
 
+  /// Account UPI payments are debited from, and a UPI payment handed to a
+  /// payment app but not yet recorded (survives iOS killing the app meanwhile).
+  static const _upiAccountKey = 'upi_account';
+  static const _pendingUpiKey = 'upi_pending';
+
   List<Json> read(String table) {
     final raw = _prefs.getString('$_tablePrefix$table');
     if (raw == null || raw.isEmpty) return [];
@@ -54,6 +59,16 @@ class LocalStore {
   String get name => _prefs.getString(_nameKey) ?? 'You';
   Future<void> setName(String value) => _prefs.setString(_nameKey, value);
 
+  String? get upiAccount => _prefs.getString(_upiAccountKey);
+  Future<void> setUpiAccount(String? v) => v == null
+      ? _prefs.remove(_upiAccountKey)
+      : _prefs.setString(_upiAccountKey, v);
+
+  String? get pendingUpi => _prefs.getString(_pendingUpiKey);
+  Future<void> setPendingUpi(String? v) => v == null
+      ? _prefs.remove(_pendingUpiKey)
+      : _prefs.setString(_pendingUpiKey, v);
+
   bool get isSeeded => _prefs.getBool(_seededKey) ?? false;
   Future<void> markSeeded() => _prefs.setBool(_seededKey, true);
 
@@ -70,5 +85,7 @@ class LocalStore {
     await _prefs.remove(_seededKey);
     // Undoing an action on data that no longer exists would resurrect it.
     await _prefs.remove(_historyKey);
+    await _prefs.remove(_upiAccountKey);
+    await _prefs.remove(_pendingUpiKey);
   }
 }

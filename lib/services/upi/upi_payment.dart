@@ -1,0 +1,166 @@
+import 'dart:convert';
+
+import 'package:url_launcher/url_launcher.dart';
+
+import '../../core/formatters.dart';
+import '../../data/finance_repository.dart';
+import '../../data/history.dart';
+import '../../data/local_store.dart';
+
+/// Payment apps a UPI payment can be handed to.
+enum UpiApp {
+  gpay('Google Pay'),
+  amazonPay('Amazon Pay');
+
+  const UpiApp(this.label);
+  final String label;
+}
+
+/// A scanned `upi://pay?pa=…&pn=…&am=…` QR.
+class UpiQr {
+  const UpiQr({required this.vpa, required this.name, this.amount, required this.params});
+
+  final String vpa;
+  final String name;
+
+  /// Fixed by the QR (dynamic/merchant QRs). Null for a plain shop QR.
+  final double? amount;
+
+  /// Every query parameter, passed through untouched to the payment app —
+  /// merchant QRs carry `tr`, `mc`, `sign`… that the app checks.
+  final Map<String, String> params;
+}
+
+UpiQr? parseUpiQr(String raw) {
+  final uri = Uri.tryParse(raw.trim());
+  if (uri == null ||
+      uri.scheme.toLowerCase() != 'upi' ||
+      uri.host.toLowerCase() != 'pay') {
+    return null;
+  }
+  final params = uri.queryParameters;
+  final vpa = params['pa']?.trim() ?? '';
+  if (!RegExp(r'^[\w.\-]+@[\w.\-]+$').hasMatch(vpa)) return null;
+  final am = double.tryParse(params['am'] ?? '');
+  final name = params['pn']?.trim() ?? '';
+  return UpiQr(
+    vpa: vpa,
+    name: name.isEmpty ? vpa : name,
+    amount: am != null && am > 0 ? am : null,
+    params: params,
+  );
+}
+
+/// The link that opens [app] with the payment filled in.
+Uri handoffUri(UpiApp app, UpiQr qr, double amount) {
+  final q = {
+    ...qr.params,
+    // A QR's own amount is part of what a signed merchant QR signs; keep it.
+    if (qr.amount == null) 'am': amount.toStringAsFixed(2),
+    'cu': 'INR',
+  };
+  // Built by hand: Uri(queryParameters:) encodes spaces as '+', which some
+  // UPI apps show literally in the payee name.
+  final query = q.entries
+      .map((e) => '${e.key}=${Uri.encodeComponent(e.value)}')
+      .join('&');
+  return Uri.parse(switch (app) {
+    UpiApp.gpay => 'gpay://upi/pay?$query',
+    // shortcut: Amazon Pay has no documented iOS scheme, so this is the generic
+    // UPI link and iOS opens whichever UPI app claims it; swap in Amazon's own
+    // scheme once it is confirmed on a device.
+    UpiApp.amazonPay => 'upi://pay?$query',
+  });
+}
+
+/// Saves UPI payments as Expenses: ones handed to a payment app from here
+/// (recorded when the user comes back), and ones sent by the iOS Shortcut.
+class UpiRecorder {
+  UpiRecorder({required this.repo, required this.store, this.launch = _launch});
+
+  final FinanceRepository repo;
+  final LocalStore store;
+  final Future<bool> Function(Uri) launch;
+
+  static Future<bool> _launch(Uri uri) =>
+      launchUrl(uri, mode: LaunchMode.externalApplication);
+
+  /// Opens [app] with the payment. Remembers it first, so it is still recorded
+  /// if iOS kills this app while the payment app is open.
+  Future<bool> pay(UpiApp app, UpiQr qr, double amount) async {
+    final paid = qr.amount ?? amount;
+    await store.setPendingUpi(jsonEncode({
+      'amount': paid,
+      'payee': qr.name,
+      'note': 'UPI · ${app.label} · ${qr.vpa}',
+    }));
+    final opened = await launch(handoffUri(app, qr, paid));
+    if (!opened) await store.setPendingUpi(null);
+    return opened;
+  }
+
+  /// Records the payment handed off before the user left. Returns what was
+  /// saved, or null when nothing was pending. A failed save stays pending and
+  /// is retried on the next resume.
+  Future<RecordedUpi?> recordPending() async {
+    final raw = store.pendingUpi;
+    if (raw == null) return null;
+    final p = jsonDecode(raw) as Map<String, dynamic>;
+    final saved = await save(
+      amount: (p['amount'] as num).toDouble(),
+      payee: p['payee'] as String,
+      note: p['note'] as String,
+    );
+    await store.setPendingUpi(null);
+    return saved;
+  }
+
+  /// Records a payment sent by the Shortcut: `…?amount=250&payee=Shop`.
+  /// Null when the link has no valid amount (it is not ours, or mistyped).
+  Future<RecordedUpi?> recordFromLink(Uri link) async {
+    final q = link.queryParameters;
+    final amount = double.tryParse((q['amount'] ?? '').replaceAll(',', ''));
+    // Any app can open this link: only a sane positive amount gets written.
+    if (amount == null || amount <= 0 || amount > 10000000) return null;
+    final payee = (q['payee'] ?? '').trim();
+    return save(
+      amount: amount,
+      payee: payee.isEmpty ? 'UPI payment' : payee,
+      note: 'UPI · Shortcut',
+    );
+  }
+
+  Future<RecordedUpi> save({
+    required double amount,
+    required String payee,
+    required String note,
+  }) async {
+    final account = store.upiAccount;
+    final row = {
+      'amount': amount,
+      'payee': payee,
+      if (account != null) 'account': account,
+      'note': note,
+      'date': isoDate(DateTime.now()),
+    };
+    await recordAction(
+      repo,
+      label: 'Paid by UPI · $payee',
+      table: 'expenses',
+      body: () => repo.insert('expenses', row),
+    );
+    final r = repo;
+    final historyId =
+        r is HistoryRepository ? r.log.entries().firstOrNull?.id : null;
+    return RecordedUpi(amount: amount, payee: payee, historyId: historyId);
+  }
+}
+
+class RecordedUpi {
+  const RecordedUpi({required this.amount, required this.payee, this.historyId});
+  final double amount;
+  final String payee;
+
+  /// History entry to undo it with; null when the repository keeps no history.
+  final String? historyId;
+}

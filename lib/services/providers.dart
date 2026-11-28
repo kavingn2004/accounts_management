@@ -19,6 +19,7 @@ import 'quotes/quote_service.dart';
 import 'ask/ask_service.dart';
 import 'ask/llm_client.dart';
 import 'redemption_service.dart';
+import 'upi/upi_payment.dart';
 
 /// Selected app theme (light / dark / follow system). Session-scoped.
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.system);
@@ -90,6 +91,18 @@ final sipServiceProvider = Provider<SipService>(
 final redemptionServiceProvider = Provider<RedemptionService>(
   (ref) => RedemptionService(repo: ref.watch(repoProvider)),
 );
+
+/// Records UPI payments (in-app Pay and the iOS Shortcut) as Expenses.
+final upiRecorderProvider = Provider<UpiRecorder>(
+  (ref) => UpiRecorder(
+    repo: ref.watch(repoProvider),
+    store: ref.watch(localStoreProvider),
+  ),
+);
+
+/// Bumped when a UPI payment is recorded or undone outside the Expenses
+/// screen, so that screen (if open) shows it without a pull-to-refresh.
+final upiRecordedProvider = StateProvider<int>((ref) => 0);
 
 /// Answers questions about the user's own finances.
 ///

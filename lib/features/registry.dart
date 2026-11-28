@@ -10,6 +10,41 @@ import '../models/field_spec.dart';
 
 /// Investment types a price can be looked up for. Mirrors the keys of
 /// [QuoteService.defaultSources] — a type absent from both is simply manual.
+/// Built-in categories. The Expenses / Income forms, the Pay screen and the
+/// filters all start from these; the first one is the default.
+const expenseCategories = [
+  'General', 'Food', 'Groceries', 'Travel', 'Fuel', 'Shopping', 'Bills',
+  'Rent', 'Health', 'Entertainment', 'Education',
+];
+const incomeCategories = [
+  'General', 'Salary', 'Freelance', 'Business', 'Bonus', 'Interest',
+  'Dividends', 'Rent received', 'Refund', 'Gift',
+];
+
+/// Built-in categories per table that has a category dropdown.
+const categoryDefaults = {
+  'expenses': expenseCategories,
+  'income': incomeCategories,
+};
+
+/// The full category list for a table: the built-in ones, then the user's
+/// own (added on this device, or already used on a row from another device),
+/// in the order first seen, without duplicates that differ only in case.
+List<String> allCategories(
+    List<String> defaults, List<String> custom, List<Json> rows) {
+  final seen = <String>{};
+  final out = <String>[];
+  for (final c in [
+    ...defaults,
+    ...custom,
+    for (final r in rows) (r['category'] ?? '').toString(),
+  ]) {
+    final name = c.trim();
+    if (name.isNotEmpty && seen.add(name.toLowerCase())) out.add(name);
+  }
+  return out;
+}
+
 const _priceableTypes = {'stock', 'fund', 'mf', 'crypto', 'gold'};
 
 /// The SIP engine owns a `sip` row's symbol, units and invested total, so the
@@ -74,6 +109,8 @@ class Modules {
     dateFiltered: true,
     fields: const [
       FieldSpec('amount', 'Amount', type: FieldType.number, required: true),
+      FieldSpec('category', 'Category',
+          type: FieldType.select, options: incomeCategories),
       FieldSpec('source', 'Source'),
       FieldSpec('account', 'Account (optional)',
           type: FieldType.select, optionsTable: 'accounts'),
@@ -83,6 +120,7 @@ class Modules {
     titleOf: (r) => (r['source'] ?? 'Income').toString(),
     subtitleOf: (r) => [
       prettyDate(r['date']?.toString()),
+      if (r['category'] != null) r['category'].toString(),
       if (r['account'] != null) r['account'].toString(),
     ].where((s) => s.isNotEmpty).join(' · '),
     trailingOf: (r) => money(r['amount'] as num?),
@@ -105,6 +143,8 @@ class Modules {
     dateFiltered: true,
     fields: const [
       FieldSpec('amount', 'Amount', type: FieldType.number, required: true),
+      FieldSpec('category', 'Category',
+          type: FieldType.select, options: expenseCategories),
       FieldSpec('payee', 'Payee'),
       FieldSpec('account', 'Account (optional)',
           type: FieldType.select, optionsTable: 'accounts'),
@@ -114,6 +154,7 @@ class Modules {
     titleOf: (r) => (r['payee'] ?? 'Expense').toString(),
     subtitleOf: (r) => [
       prettyDate(r['date']?.toString()),
+      if (r['category'] != null) r['category'].toString(),
       if (r['account'] != null) r['account'].toString(),
     ].where((s) => s.isNotEmpty).join(' · '),
     trailingOf: (r) => money(r['amount'] as num?),

@@ -20,11 +20,18 @@ enum UpiApp {
 
 /// A scanned `upi://pay?pa=…&pn=…&am=…` QR.
 class UpiQr {
-  const UpiQr(
-      {required this.vpa,
-      required this.name,
-      this.amount,
-      required this.params});
+  const UpiQr({
+    required this.vpa,
+    required this.name,
+    this.amount,
+    required this.params,
+    this.phone = false,
+  });
+
+  /// [vpa] holds a mobile number, not a UPI ID. A UPI link can't name a
+  /// number as the payee, so the payment app opens without one and the user
+  /// pastes the number there.
+  final bool phone;
 
   final String vpa;
   final String name;
@@ -57,8 +64,36 @@ UpiQr? parseUpiQr(String raw) {
   );
 }
 
+/// A payee typed by hand: a UPI ID (`name@bank`) or a 10-digit Indian
+/// mobile number (`+91` / `0` prefix and spaces allowed). Null otherwise.
+UpiQr? parsePayee(String input, String name) {
+  final raw = input.trim();
+  final label = name.trim();
+  final vpa = parseUpiQr('upi://pay?pa=${Uri.encodeComponent(raw)}');
+  if (vpa != null) {
+    return UpiQr(
+      vpa: vpa.vpa,
+      name: label.isEmpty ? vpa.vpa : label,
+      params: {'pa': vpa.vpa, if (label.isNotEmpty) 'pn': label},
+    );
+  }
+  final digits = raw.replaceAll(RegExp(r'[\s-]'), '');
+  final m = RegExp(r'^(?:\+?91|0)?([6-9]\d{9})$').firstMatch(digits);
+  if (m == null) return null;
+  final number = m.group(1)!;
+  return UpiQr(
+    vpa: number,
+    name: label.isEmpty ? number : label,
+    params: const {},
+    phone: true,
+  );
+}
+
 /// The link that opens [app] with the payment filled in.
 Uri handoffUri(UpiApp app, UpiQr qr, double amount) {
+  // shortcut: only Google Pay has a known iOS link to just open the app;
+  // Amazon Pay isn't offered for numbers until its link is confirmed.
+  if (qr.phone) return Uri.parse('gpay://upi/');
   final q = {
     ...qr.params,
     // A QR's own amount is part of what a signed merchant QR signs; keep it.
@@ -102,12 +137,14 @@ class UpiRecorder {
 
   /// Opens [app] with the payment. Remembers it first, so it is still recorded
   /// if iOS kills this app while the payment app is open.
-  Future<bool> pay(UpiApp app, UpiQr qr, double amount) async {
+  Future<bool> pay(UpiApp app, UpiQr qr, double amount,
+      {String? category, String note = ''}) async {
     final paid = qr.amount ?? amount;
     await store.setPendingUpi(jsonEncode({
       'amount': paid,
       'payee': qr.name,
-      'note': 'UPI · ${app.label} · ${qr.vpa}',
+      if (category != null) 'category': category,
+      'note': _note(note, 'UPI · ${app.label} · ${qr.vpa}'),
       'at': DateTime.now().millisecondsSinceEpoch,
     }));
     final opened = await launch(handoffUri(app, qr, paid));
@@ -131,6 +168,7 @@ class UpiRecorder {
     final saved = await save(
       amount: (p['amount'] as num).toDouble(),
       payee: p['payee'] as String,
+      category: p['category'] as String?,
       note: p['note'] as String,
     );
     await store.setPendingUpi(null);
@@ -147,22 +185,31 @@ class UpiRecorder {
     // Any app can open this link: only a sane positive amount gets written.
     if (amount == null || amount <= 0 || amount > 10000000) return null;
     final payee = (q['payee'] ?? '').trim();
+    final category = (q['category'] ?? '').trim();
     return save(
       amount: amount,
       payee: payee.isEmpty ? 'UPI payment' : payee,
-      note: 'UPI · Shortcut',
+      category: category.isEmpty ? null : category,
+      note: _note(q['note'] ?? '', 'UPI · Shortcut'),
     );
   }
+
+  /// The user's own note first (that is what they search for), then where
+  /// the payment came from.
+  static String _note(String mine, String source) =>
+      mine.trim().isEmpty ? source : '${mine.trim()} · $source';
 
   Future<RecordedUpi> save({
     required double amount,
     required String payee,
+    String? category,
     required String note,
   }) async {
     final account = store.upiAccount;
     final row = {
       'amount': amount,
       'payee': payee,
+      if (category != null) 'category': category,
       if (account != null) 'account': account,
       'note': note,
       'date': isoDate(DateTime.now()),

@@ -20,6 +20,7 @@ import 'ask/ask_service.dart';
 import 'ask/llm_client.dart';
 import 'redemption_service.dart';
 import 'upi/upi_payment.dart';
+import '../features/registry.dart';
 
 /// Selected app theme (light / dark / follow system). Session-scoped.
 final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.system);
@@ -99,6 +100,16 @@ final upiRecorderProvider = Provider<UpiRecorder>(
     store: ref.watch(localStoreProvider),
   ),
 );
+
+/// Every category to offer for a table (see [allCategories]). Refreshed after
+/// any data change, so a category used on another device shows up.
+final categoriesProvider =
+    FutureProvider.family<List<String>, String>((ref, table) async {
+  ref.watch(dataRevisionProvider);
+  final custom = ref.watch(localStoreProvider).customCategories(table);
+  final rows = await ref.watch(repoProvider).list(table);
+  return allCategories(categoryDefaults[table] ?? const [], custom, rows);
+});
 
 /// Bumped when a UPI payment is recorded or undone outside the Expenses
 /// screen, so that screen (if open) shows it without a pull-to-refresh.

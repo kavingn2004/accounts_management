@@ -19,6 +19,7 @@ import '../../services/sip_service.dart';
 import '../investments/fund_picker.dart';
 import '../history/history_label.dart';
 import '../investments/sip_screen.dart';
+import '../upi/upi_pay_screen.dart';
 import 'export_service.dart';
 import 'module_dashboard.dart';
 
@@ -1366,10 +1367,24 @@ class _EntityScreenState extends ConsumerState<EntityScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // A UPI payment recorded on return from the payment app lands while this
+    // screen is open.
+    if (cfg.table == 'expenses') {
+      ref.listen<int>(upiRecordedProvider, (_, __) => setState(_reload));
+    }
     return Scaffold(
       appBar: AppBar(
         title: Text(cfg.title),
         actions: [
+          if (cfg.table == 'expenses')
+            IconButton(
+              tooltip: 'Pay by UPI',
+              icon: const Icon(Icons.qr_code_scanner),
+              onPressed: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const UpiPayScreen()),
+              ),
+            ),
           if (cfg.exportable)
             PopupMenuButton<_ExportFormat>(
               tooltip: 'Export',

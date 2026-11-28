@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -18,6 +19,71 @@ class ProfileScreen extends ConsumerStatefulWidget {
 
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   late String _name = ref.read(localStoreProvider).name;
+  late String? _upiAccount = ref.read(localStoreProvider).upiAccount;
+
+  /// Which account UPI payments (in-app Pay and the Shortcut) come out of.
+  Future<void> _pickUpiAccount() async {
+    final accounts = await ref.read(repoProvider).list('accounts');
+    if (!mounted) return;
+    final names = [for (final a in accounts) a['name'].toString()];
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('UPI payments come from'),
+        children: [
+          SimpleDialogOption(
+            onPressed: () => Navigator.pop(ctx, ''),
+            child: const Text('— None —'),
+          ),
+          for (final n in names)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, n),
+              child: Text(n),
+            ),
+          if (names.isEmpty)
+            const Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Add your bank in Accounts first.'),
+            ),
+        ],
+      ),
+    );
+    if (picked == null) return;
+    final value = picked.isEmpty ? null : picked;
+    await ref.read(localStoreProvider).setUpiAccount(value);
+    setState(() => _upiAccount = value);
+  }
+
+  /// Where the Shortcut sends a payment: this site on the web, the app's own
+  /// link scheme in the installed app.
+  static String get _shortcutLink => kIsWeb
+      ? '${Uri.base.origin}/#/expense?amount=[Amount]&payee=[Paid to]'
+      : 'accountsapp://expense?amount=[Amount]&payee=[Paid to]';
+
+  void _shortcutHelp() => showDialog<void>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Record GPay / Amazon Pay payments'),
+          content: SingleChildScrollView(
+            child: SelectableText(
+              'For payments you make directly in Google Pay or Amazon Pay:\n\n'
+              '1. Open the Shortcuts app → Automation → New Automation → App.\n'
+              '2. Choose Google Pay (and Amazon), tick "Is Closed", '
+              'and "Run Immediately".\n'
+              '3. Add "Ask for Input" (Number) → "Amount".\n'
+              '4. Add "Ask for Input" (Text) → "Paid to".\n'
+              '5. Add "Open URLs" with:\n'
+              '$_shortcutLink\n\n'
+              'Leave Amount empty to skip a time you didn\'t pay. '
+              'Each saved payment shows an Undo.',
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(ctx), child: const Text('OK')),
+          ],
+        ),
+      );
 
   Future<void> _editName() async {
     final controller = TextEditingController(text: _name);
@@ -63,8 +129,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _signOut() async {
-    final ok = await _confirm('Sign out?',
-        'You will need to sign in again to access your data.');
+    final ok = await _confirm(
+        'Sign out?', 'You will need to sign in again to access your data.');
     if (!ok) return;
     await Supabase.instance.client.auth.signOut();
     if (mounted) {
@@ -166,7 +232,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ],
           ),
           const SizedBox(height: 24),
-
           const SectionLabel('Account'),
           SettingsRow(label: 'Name', value: _name, onTap: _editName),
           const SettingsRow(
@@ -175,7 +240,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             isLast: true,
           ),
           const SizedBox(height: 24),
-
+          const SectionLabel('UPI payments'),
+          SettingsRow(
+            label: 'Pays from',
+            value: _upiAccount ?? 'Not set',
+            onTap: _pickUpiAccount,
+          ),
+          SettingsRow(
+            label: 'Google Pay / Amazon Pay Shortcut',
+            onTap: _shortcutHelp,
+            isLast: true,
+          ),
+          const SizedBox(height: 24),
           const SectionLabel('Preferences'),
           Container(
             decoration: BoxDecoration(
@@ -196,8 +272,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     segments: const [
                       ButtonSegment(
                           value: ThemeMode.light, label: Text('Light')),
-                      ButtonSegment(
-                          value: ThemeMode.dark, label: Text('Dark')),
+                      ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
                       ButtonSegment(
                           value: ThemeMode.system, label: Text('System')),
                     ],
@@ -212,8 +287,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       side: BorderSide(color: c.border),
                       textStyle: context.text.labelMedium,
                       shape: RoundedRectangleBorder(
-                        borderRadius:
-                            BorderRadius.circular(AppTheme.rChip),
+                        borderRadius: BorderRadius.circular(AppTheme.rChip),
                       ),
                     ),
                     onSelectionChanged: (s) =>
@@ -224,12 +298,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 24),
-
           const SectionLabel('Security'),
           SettingsRow(label: 'Lock app', onTap: _lock),
           SettingsRow(label: 'Reset PIN', onTap: _resetPin, isLast: true),
           const SizedBox(height: 24),
-
           if (SupabaseConfig.enabled)
             OutlinedButton(
               onPressed: _signOut,

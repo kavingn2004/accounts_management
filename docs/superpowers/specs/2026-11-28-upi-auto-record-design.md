@@ -74,3 +74,16 @@ inside GPay/Amazon Pay without the Shortcut (not possible on iOS).
 - GPay opens from `gpay://upi/pay?…` with payee and amount filled.
 - What `upi://pay?…` opens for "Amazon Pay" (iOS picks the app).
 - The Shortcut link records once, both when the app is closed and when it is open.
+
+## Web (Safari on iPhone) — how the user actually runs it
+
+The user runs the Netlify web build in Safari on iPhone, not an installed app.
+- Hand-off to GPay navigates the same tab (`webOnlyWindowName: '_self'`);
+  a new window after an `await` is dropped by Safari's pop-up blocker.
+- "Back from the payment app" = the page becoming visible again (Flutter web
+  maps `visibilitychange` to hidden / resumed).
+- A hand-off older than 30 minutes is dropped, not recorded (GPay never opened).
+- Shortcut link is `https://<site>/#/expense?amount=..&payee=..`; the app clears
+  it from the address bar so a reload doesn't record twice. The Shortcut opens
+  Safari, which keeps separate storage from a Home Screen web app — fine with
+  cloud (Supabase) login, wrong copy in on-device mode.

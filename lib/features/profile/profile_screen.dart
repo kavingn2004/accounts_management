@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -53,12 +54,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
     setState(() => _upiAccount = value);
   }
 
+  /// Where the Shortcut sends a payment: this site on the web, the app's own
+  /// link scheme in the installed app.
+  static String get _shortcutLink => kIsWeb
+      ? '${Uri.base.origin}/#/expense?amount=[Amount]&payee=[Paid to]'
+      : 'accountsapp://expense?amount=[Amount]&payee=[Paid to]';
+
   void _shortcutHelp() => showDialog<void>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('Record GPay / Amazon Pay payments'),
-          content: const SingleChildScrollView(
-            child: Text(
+          content: SingleChildScrollView(
+            child: SelectableText(
               'For payments you make directly in Google Pay or Amazon Pay:\n\n'
               '1. Open the Shortcuts app → Automation → New Automation → App.\n'
               '2. Choose Google Pay (and Amazon), tick "Is Closed", '
@@ -66,7 +73,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               '3. Add "Ask for Input" (Number) → "Amount".\n'
               '4. Add "Ask for Input" (Text) → "Paid to".\n'
               '5. Add "Open URLs" with:\n'
-              'accountsapp://expense?amount=[Amount]&payee=[Paid to]\n\n'
+              '$_shortcutLink\n\n'
               'Leave Amount empty to skip a time you didn\'t pay. '
               'Each saved payment shows an Undo.',
             ),
@@ -122,8 +129,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   }
 
   Future<void> _signOut() async {
-    final ok = await _confirm('Sign out?',
-        'You will need to sign in again to access your data.');
+    final ok = await _confirm(
+        'Sign out?', 'You will need to sign in again to access your data.');
     if (!ok) return;
     await Supabase.instance.client.auth.signOut();
     if (mounted) {
@@ -225,7 +232,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ],
           ),
           const SizedBox(height: 24),
-
           const SectionLabel('Account'),
           SettingsRow(label: 'Name', value: _name, onTap: _editName),
           const SettingsRow(
@@ -234,7 +240,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             isLast: true,
           ),
           const SizedBox(height: 24),
-
           const SectionLabel('UPI payments'),
           SettingsRow(
             label: 'Pays from',
@@ -247,7 +252,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             isLast: true,
           ),
           const SizedBox(height: 24),
-
           const SectionLabel('Preferences'),
           Container(
             decoration: BoxDecoration(
@@ -268,8 +272,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                     segments: const [
                       ButtonSegment(
                           value: ThemeMode.light, label: Text('Light')),
-                      ButtonSegment(
-                          value: ThemeMode.dark, label: Text('Dark')),
+                      ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
                       ButtonSegment(
                           value: ThemeMode.system, label: Text('System')),
                     ],
@@ -284,8 +287,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                       side: BorderSide(color: c.border),
                       textStyle: context.text.labelMedium,
                       shape: RoundedRectangleBorder(
-                        borderRadius:
-                            BorderRadius.circular(AppTheme.rChip),
+                        borderRadius: BorderRadius.circular(AppTheme.rChip),
                       ),
                     ),
                     onSelectionChanged: (s) =>
@@ -296,12 +298,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 24),
-
           const SectionLabel('Security'),
           SettingsRow(label: 'Lock app', onTap: _lock),
           SettingsRow(label: 'Reset PIN', onTap: _resetPin, isLast: true),
           const SizedBox(height: 24),
-
           if (SupabaseConfig.enabled)
             OutlinedButton(
               onPressed: _signOut,

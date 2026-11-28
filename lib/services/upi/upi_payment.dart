@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
+
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/formatters.dart';
@@ -18,7 +20,11 @@ enum UpiApp {
 
 /// A scanned `upi://pay?pa=…&pn=…&am=…` QR.
 class UpiQr {
-  const UpiQr({required this.vpa, required this.name, this.amount, required this.params});
+  const UpiQr(
+      {required this.vpa,
+      required this.name,
+      this.amount,
+      required this.params});
 
   final String vpa;
   final String name;
@@ -82,8 +88,17 @@ class UpiRecorder {
   final LocalStore store;
   final Future<bool> Function(Uri) launch;
 
-  static Future<bool> _launch(Uri uri) =>
-      launchUrl(uri, mode: LaunchMode.externalApplication);
+  static Future<bool> _launch(Uri uri) => launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+        // Web (Safari): navigate this tab. A new window opened after an await
+        // is no longer a user tap, and Safari's pop-up blocker drops it.
+        webOnlyWindowName: kIsWeb ? '_self' : null,
+      );
+
+  /// A hand-off older than this was never paid (the payment app didn't open,
+  /// or the user walked away); it is dropped instead of recorded.
+  static const pendingFor = Duration(minutes: 30);
 
   /// Opens [app] with the payment. Remembers it first, so it is still recorded
   /// if iOS kills this app while the payment app is open.
@@ -93,6 +108,7 @@ class UpiRecorder {
       'amount': paid,
       'payee': qr.name,
       'note': 'UPI · ${app.label} · ${qr.vpa}',
+      'at': DateTime.now().millisecondsSinceEpoch,
     }));
     final opened = await launch(handoffUri(app, qr, paid));
     if (!opened) await store.setPendingUpi(null);
@@ -106,6 +122,12 @@ class UpiRecorder {
     final raw = store.pendingUpi;
     if (raw == null) return null;
     final p = jsonDecode(raw) as Map<String, dynamic>;
+    final at =
+        DateTime.fromMillisecondsSinceEpoch((p['at'] as num?)?.toInt() ?? 0);
+    if (DateTime.now().difference(at) > pendingFor) {
+      await store.setPendingUpi(null);
+      return null;
+    }
     final saved = await save(
       amount: (p['amount'] as num).toDouble(),
       payee: p['payee'] as String,
@@ -115,7 +137,9 @@ class UpiRecorder {
     return saved;
   }
 
-  /// Records a payment sent by the Shortcut: `…?amount=250&payee=Shop`.
+  /// Records a payment sent by the Shortcut: `…?amount=250&payee=Shop`
+  /// (`accountsapp://expense?…` in the iOS app, `https://<site>/#/expense?…`
+  /// on the web).
   /// Null when the link has no valid amount (it is not ours, or mistyped).
   Future<RecordedUpi?> recordFromLink(Uri link) async {
     final q = link.queryParameters;
@@ -157,7 +181,8 @@ class UpiRecorder {
 }
 
 class RecordedUpi {
-  const RecordedUpi({required this.amount, required this.payee, this.historyId});
+  const RecordedUpi(
+      {required this.amount, required this.payee, this.historyId});
   final double amount;
   final String payee;
 

@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'core/formatters.dart';
@@ -74,6 +76,12 @@ class _AccountsAppState extends ConsumerState<AccountsApp>
       return true;
     }
     _lastLink = (link, now);
+    // Web: take the link out of the address bar, or reloading the page would
+    // record the payment again.
+    if (kIsWeb) {
+      SystemNavigator.routeInformationUpdated(
+          uri: Uri(path: '/'), replace: true);
+    }
     await _run(() => ref.read(upiRecorderProvider).recordFromLink(link),
         invalid: 'Shortcut sent no valid amount — nothing recorded');
     return true;

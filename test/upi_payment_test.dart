@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:accounts_app/data/history.dart';
 import 'package:accounts_app/data/local_repository.dart';
 import 'package:accounts_app/data/local_store.dart';
@@ -95,6 +97,20 @@ void main() {
       launchOk = false;
       expect(await recorder().pay(UpiApp.gpay, shop, 250), isFalse);
       expect(await recorder().recordPending(), isNull);
+    });
+
+    test('a hand-off older than 30 minutes is dropped, not recorded', () async {
+      await store.setPendingUpi(jsonEncode({
+        'amount': 99,
+        'payee': 'Old',
+        'note': 'UPI',
+        'at': DateTime.now()
+            .subtract(const Duration(minutes: 31))
+            .millisecondsSinceEpoch,
+      }));
+      expect(await recorder().recordPending(), isNull);
+      expect(store.pendingUpi, isNull);
+      expect(store.read('expenses'), isEmpty);
     });
 
     test('Undo removes a recorded payment', () async {

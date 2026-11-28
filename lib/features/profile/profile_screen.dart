@@ -74,6 +74,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
               '4. Add "Ask for Input" (Text) → "Paid to".\n'
               '5. Add "Open URLs" with:\n'
               '$_shortcutLink\n\n'
+              'Optional: add &category=Food&note=... to the link.\n'
               'Leave Amount empty to skip a time you didn\'t pay. '
               'Each saved payment shows an Undo.',
             ),

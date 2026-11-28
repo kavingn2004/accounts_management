@@ -10,7 +10,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 void main() {
   group('parseUpiQr', () {
     test('reads a plain shop QR', () {
-      final qr = parseUpiQr('upi://pay?pa=shop@okaxis&pn=Ravi%20Stores&cu=INR')!;
+      final qr =
+          parseUpiQr('upi://pay?pa=shop@okaxis&pn=Ravi%20Stores&cu=INR')!;
       expect(qr.vpa, 'shop@okaxis');
       expect(qr.name, 'Ravi Stores');
       expect(qr.amount, isNull);
@@ -29,6 +30,38 @@ void main() {
       expect(parseUpiQr('upi://pay?pn=NoVpa'), isNull);
       expect(parseUpiQr('upi://mandate?pa=a@ybl'), isNull);
       expect(parseUpiQr('upi://pay?pa=not-a-vpa'), isNull);
+    });
+  });
+
+  group('parsePayee', () {
+    test('a typed UPI ID works like a QR', () {
+      final p = parsePayee(' ravi@okaxis ', 'Ravi')!;
+      expect(p.phone, isFalse);
+      expect(p.name, 'Ravi');
+      expect(handoffUri(UpiApp.gpay, p, 100).toString(),
+          'gpay://upi/pay?pa=ravi%40okaxis&pn=Ravi&am=100.00&cu=INR');
+    });
+
+    test('a mobile number, with +91, 0, spaces or dashes', () {
+      for (final n in ['9876543210', '+91 98765 43210', '098765-43210']) {
+        final p = parsePayee(n, '')!;
+        expect(p.phone, isTrue, reason: n);
+        expect(p.vpa, '9876543210', reason: n);
+        expect(p.name, '9876543210', reason: n);
+      }
+    });
+
+    test('a number opens Google Pay without a payee', () {
+      expect(
+          handoffUri(UpiApp.gpay, parsePayee('9876543210', 'Amma')!, 50)
+              .toString(),
+          'gpay://upi/');
+    });
+
+    test('rejects what is neither', () {
+      for (final bad in ['', '12345', '5876543210', 'ravi', 'ravi@']) {
+        expect(parsePayee(bad, ''), isNull, reason: bad);
+      }
     });
   });
 
@@ -78,7 +111,8 @@ void main() {
 
     final shop = parseUpiQr('upi://pay?pa=shop@okaxis&pn=Ravi%20Stores')!;
 
-    test('records the handed-off payment on return, from Indian Bank', () async {
+    test('records the handed-off payment on return, from Indian Bank',
+        () async {
       expect(await recorder().pay(UpiApp.gpay, shop, 250), isTrue);
       expect(launched.single.scheme, 'gpay');
       expect(store.read('expenses'), isEmpty, reason: 'not before coming back');
@@ -127,6 +161,33 @@ void main() {
       final row = store.read('expenses').single;
       expect(row['payee'], 'Tea Shop');
       expect(row['account'], 'Indian Bank');
+    });
+
+    test('category and note typed before paying are saved', () async {
+      await recorder()
+          .pay(UpiApp.gpay, shop, 80, category: 'Food', note: 'Lunch');
+      await recorder().recordPending();
+      final row = store.read('expenses').single;
+      expect(row['category'], 'Food');
+      expect(row['note'], 'Lunch · UPI · Google Pay · shop@okaxis');
+    });
+
+    test('paying a number records it with the typed name', () async {
+      await recorder().pay(UpiApp.gpay, parsePayee('9876543210', 'Amma')!, 500,
+          category: 'General', note: 'Home');
+      await recorder().recordPending();
+      final row = store.read('expenses').single;
+      expect(row['payee'], 'Amma');
+      expect(row['amount'], 500);
+      expect(row['note'], 'Home · UPI · Google Pay · 9876543210');
+    });
+
+    test('Shortcut link can carry category and note', () async {
+      await recorder().recordFromLink(Uri.parse(
+          'accountsapp://expense?amount=60&payee=Cafe&category=Food&note=Tea'));
+      final row = store.read('expenses').single;
+      expect(row['category'], 'Food');
+      expect(row['note'], 'Tea · UPI · Shortcut');
     });
 
     test('Shortcut link with a bad amount records nothing', () async {

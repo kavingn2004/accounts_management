@@ -14,6 +14,7 @@ import '../history/history_screen.dart';
 import '../common/entity_screen.dart';
 import '../profile/profile_screen.dart';
 import '../registry.dart';
+import '../upi/upi_pay_screen.dart';
 
 /// Left sidebar navigation. Flat header, one tinted chip per module, and a
 /// clay tint on the active row — no gradient, no blue.
@@ -91,6 +92,12 @@ class AppDrawer extends ConsumerWidget {
                   label: 'Dashboard',
                   selected: true,
                   onTap: () => Navigator.pop(context),
+                ),
+                _NavRow(
+                  icon: Icons.currency_rupee,
+                  tone: ModuleTone.expense,
+                  label: 'Pay',
+                  onTap: () => _push(context, const UpiPayScreen()),
                 ),
                 _NavRow(
                   icon: Icons.account_balance_wallet_outlined,

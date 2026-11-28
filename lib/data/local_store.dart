@@ -28,6 +28,9 @@ class LocalStore {
   static const _upiAccountKey = 'upi_account';
   static const _pendingUpiKey = 'upi_pending';
 
+  /// Categories the user added on this device, one key per table.
+  static String _categoriesKey(String table) => 'categories_$table';
+
   List<Json> read(String table) {
     final raw = _prefs.getString('$_tablePrefix$table');
     if (raw == null || raw.isEmpty) return [];
@@ -69,6 +72,15 @@ class LocalStore {
       ? _prefs.remove(_pendingUpiKey)
       : _prefs.setString(_pendingUpiKey, v);
 
+  List<String> customCategories(String table) {
+    final raw = _prefs.getString(_categoriesKey(table));
+    return raw == null ? [] : (jsonDecode(raw) as List).cast<String>();
+  }
+
+  Future<void> addCategory(String table, String name) => _prefs.setString(
+      _categoriesKey(table),
+      jsonEncode([...customCategories(table), name.trim()]));
+
   bool get isSeeded => _prefs.getBool(_seededKey) ?? false;
   Future<void> markSeeded() => _prefs.setBool(_seededKey, true);
 
@@ -87,5 +99,8 @@ class LocalStore {
     await _prefs.remove(_historyKey);
     await _prefs.remove(_upiAccountKey);
     await _prefs.remove(_pendingUpiKey);
+    for (final k in _prefs.getKeys().where((k) => k.startsWith('categories_'))) {
+      await _prefs.remove(k);
+    }
   }
 }

@@ -80,9 +80,16 @@ void main() {
     await tester.pumpAndSettle();
 
     // Show all dates so the seeded 'Salary' (dated weeks ago) is visible
-    // regardless of today's date and the default current-month filter.
-    await tester.tap(find.text('All'));
+    // regardless of today's date and the default current-month filter. The
+    // date chip comes before the category filter's own "All".
+    await tester.tap(find.text('All').first);
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('Salary'), 200,
+        scrollable: find
+            .descendant(
+                of: find.byType(RefreshIndicator),
+                matching: find.byType(Scrollable))
+            .first);
 
     expect(find.text('Salary'), findsOneWidget);
 

@@ -20,6 +20,8 @@ import '../investments/fund_picker.dart';
 import '../history/history_label.dart';
 import '../investments/sip_screen.dart';
 import '../upi/upi_pay_screen.dart';
+import '../registry.dart';
+import 'category_dropdown.dart';
 import 'export_service.dart';
 import 'module_dashboard.dart';
 
@@ -53,6 +55,20 @@ List<Json> filterRowsByDate(List<Json> rows, DateTimeRange? range) {
     final day = _rowDay(r['date']) ?? _rowDay(r['created_at']);
     if (day == null) return true;
     return !day.isBefore(start) && !day.isAfter(end);
+  }).toList();
+}
+
+/// Keep rows in [category] (null = every category) whose note contains
+/// [note], ignoring case (empty = every note).
+@visibleForTesting
+List<Json> filterRowsByCategoryAndNote(
+    List<Json> rows, String? category, String note) {
+  final q = note.trim().toLowerCase();
+  if (category == null && q.isEmpty) return rows;
+  return rows.where((r) {
+    if (category != null && r['category'] != category) return false;
+    return q.isEmpty ||
+        (r['note'] ?? '').toString().toLowerCase().contains(q);
   }).toList();
 }
 
@@ -109,6 +125,14 @@ class _EntityScreenState extends ConsumerState<EntityScreen> {
 
   EntityConfig get cfg => widget.config;
 
+  // Category + note filter, on modules whose rows have a category dropdown.
+  String? _category;
+  String _noteQuery = '';
+  late final List<String>? _categories = cfg.fields
+      .where((f) => f.key == 'category' && f.options != null)
+      .firstOrNull
+      ?.options;
+
   /// Returns the inclusive date range the filter is currently set to, or
   /// null when "All" is active (or when no filter has been applied).
   DateTimeRange? _activeRange() {
@@ -142,8 +166,11 @@ class _EntityScreenState extends ConsumerState<EntityScreen> {
   /// Apply the date filter to a list of rows. Returns input unchanged when
   /// the config isn't date-filtered or "All" is selected.
   List<Json> _applyFilter(List<Json> rows) {
-    final kept =
+    var kept =
         cfg.dateFiltered ? filterRowsByDate(rows, _activeRange()) : rows;
+    if (_categories != null) {
+      kept = filterRowsByCategoryAndNote(kept, _category, _noteQuery);
+    }
     // Date-ordered modules (income, expenses, transfers) read newest-first by
     // the date on the entry, not by when it happened to be typed in.
     return cfg.orderBy == 'date' ? sortRowsByDateDesc(kept) : kept;
@@ -1378,7 +1405,7 @@ class _EntityScreenState extends ConsumerState<EntityScreen> {
         actions: [
           if (cfg.table == 'expenses')
             IconButton(
-              tooltip: 'Pay by UPI',
+              tooltip: 'Pay',
               icon: const Icon(Icons.qr_code_scanner),
               onPressed: () => Navigator.push(
                 context,
@@ -1424,6 +1451,7 @@ class _EntityScreenState extends ConsumerState<EntityScreen> {
       body: Column(
         children: [
           if (_showFilterBar) _buildFilterBar(),
+          if (_categories != null) _buildCategoryNoteBar(),
           if (cfg.liveTracked &&
               _sync != null &&
               _sync!.failures.isNotEmpty)
@@ -1756,6 +1784,39 @@ class _EntityScreenState extends ConsumerState<EntityScreen> {
             },
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildCategoryNoteBar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+          AppTheme.screenPad, 0, AppTheme.screenPad, 12),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: CategoryDropdown(
+              table: cfg.table,
+              value: _category,
+              allowAll: true,
+              dense: true,
+              onChanged: (v) => setState(() => _category = v),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            flex: 3,
+            child: TextField(
+              decoration: const InputDecoration(
+                labelText: 'Search note',
+                isDense: true,
+                prefixIcon: Icon(Icons.search, size: 20),
+              ),
+              onChanged: (v) => setState(() => _noteQuery = v),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -2485,6 +2546,18 @@ class _EntrySheetState extends ConsumerState<_EntrySheet> {
               InputDecoration(labelText: f.label, helperText: _hintFor(f)),
           validator: _req(f),
           onChanged: _watched.contains(f.key) ? (_) => setState(() {}) : null,
+        );
+        break;
+      // f.options is non-null only for static lists; without the check every
+      // account dropdown on a table with no categories (null == null) would
+      // turn into a category picker.
+      case FieldType.select
+          when f.options != null &&
+              identical(f.options, categoryDefaults[cfg.table]):
+        child = CategoryDropdown(
+          table: cfg.table,
+          value: (_selects[f.key] ?? '').isEmpty ? null : _selects[f.key],
+          onChanged: (v) => setState(() => _selects[f.key] = v ?? ''),
         );
         break;
       case FieldType.select:

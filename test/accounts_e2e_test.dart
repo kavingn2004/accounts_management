@@ -50,9 +50,12 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Account (optional)'), findsOneWidget);
+    expect(find.text('Category'), findsWidgets,
+        reason: 'income has its own category dropdown');
+    expect(find.text('From account'), findsNothing);
 
     // Open the dropdown and confirm a seeded account is offered.
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.byType(DropdownButtonFormField<String>).last);
     await tester.pumpAndSettle();
     expect(find.text('HDFC Bank'), findsWidgets);
   });

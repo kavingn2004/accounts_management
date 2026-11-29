@@ -7,6 +7,7 @@ import 'core/formatters.dart';
 import 'core/theme.dart';
 import 'data/history.dart';
 import 'features/auth/auth_gate.dart';
+import 'features/upi/record_payment_sheet.dart';
 import 'services/providers.dart';
 import 'services/upi/upi_payment.dart';
 
@@ -20,6 +21,10 @@ class AccountsApp extends ConsumerStatefulWidget {
 class _AccountsAppState extends ConsumerState<AccountsApp>
     with WidgetsBindingObserver {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
+  final _navigator = GlobalKey<NavigatorState>();
+
+  /// The "did you pay?" card is up; a second resume must not stack another.
+  bool _asking = false;
   late final AppLifecycleListener _lifecycle;
 
   /// Set once the app has really left the screen. iOS also blips through
@@ -34,14 +39,14 @@ class _AccountsAppState extends ConsumerState<AccountsApp>
     _lifecycle = AppLifecycleListener(
       onHide: () => _wentAway = true,
       onResume: () {
-        if (_wentAway) _recordPending();
+        if (_wentAway) _askPending();
         _wentAway = false;
       },
     );
     // Cold start: iOS may have killed us while the payment app was open, or
     // the Shortcut launched us.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _recordPending();
+      _askPending();
       _handleLink(Uri.tryParse(
           WidgetsBinding.instance.platformDispatcher.defaultRouteName));
     });
@@ -87,8 +92,31 @@ class _AccountsAppState extends ConsumerState<AccountsApp>
     return true;
   }
 
-  Future<void> _recordPending() =>
-      _run(() => ref.read(upiRecorderProvider).recordPending());
+  /// Back from the payment app: ask whether the user paid and what for.
+  /// Only a confirmed payment is saved.
+  Future<void> _askPending() async {
+    final recorder = ref.read(upiRecorderProvider);
+    final pending = recorder.pending;
+    final context = _navigator.currentContext;
+    if (pending == null || context == null || _asking) return;
+    _asking = true;
+    try {
+      final details = await askRecordPayment(context, pending);
+      if (details == null) {
+        await recorder.discard();
+        return;
+      }
+      await _run(() => recorder.confirm(
+            pending,
+            amount: details.amount,
+            payee: details.payee,
+            category: details.category,
+            note: details.note,
+          ));
+    } finally {
+      _asking = false;
+    }
+  }
 
   Future<void> _run(Future<RecordedUpi?> Function() record,
       {String? invalid}) async {
@@ -138,6 +166,7 @@ class _AccountsAppState extends ConsumerState<AccountsApp>
       title: 'Accounflow',
       debugShowCheckedModeBanner: false,
       scaffoldMessengerKey: _messenger,
+      navigatorKey: _navigator,
       theme: AppTheme.light,
       darkTheme: AppTheme.dark,
       themeMode: ref.watch(themeModeProvider),

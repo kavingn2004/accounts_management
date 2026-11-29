@@ -31,6 +31,7 @@
 		<string>gpay</string>
 		<string>upi</string>
 		<string>paytmmp</string>
+		<string>amazonpay</string>
 	</array>
 	<key>CFBundleURLTypes</key>
 	<array>

@@ -90,32 +90,21 @@ UpiQr? parsePayee(String input, String name) {
   );
 }
 
-/// The link that opens [app] with the payment filled in.
-Uri handoffUri(UpiApp app, UpiQr qr, double amount) {
-  // shortcut: only Google Pay has a known iOS link to just open the app;
-  // Amazon Pay isn't offered for numbers until its link is confirmed.
-  if (qr.phone) return Uri.parse('gpay://upi/');
-  final q = {
-    ...qr.params,
-    // A QR's own amount is part of what a signed merchant QR signs; keep it.
-    if (qr.amount == null) 'am': amount.toStringAsFixed(2),
-    'cu': 'INR',
-  };
-  // Built by hand: Uri(queryParameters:) encodes spaces as '+', which some
-  // UPI apps show literally in the payee name.
-  final query = q.entries
-      .map((e) => '${e.key}=${Uri.encodeComponent(e.value)}')
-      .join('&');
-  return Uri.parse(switch (app) {
-    UpiApp.gpay => 'gpay://upi/pay?$query',
-    // shortcut: Amazon Pay has no documented iOS scheme, so this is the generic
-    // UPI link and iOS opens whichever UPI app claims it; swap in Amazon's own
-    // scheme once it is confirmed on a device.
-    UpiApp.amazonPay => 'upi://pay?$query',
-    // shortcut: Paytm's app link as used on Android; unconfirmed on iOS.
-    UpiApp.paytm => 'paytmmp://pay?$query',
-  });
-}
+/// The link that opens [app] on its home screen.
+///
+/// Never filled in with payee and amount: banks refuse a UPI payment that
+/// another app starts unless a payment gateway created and signed it ("You've
+/// exceeded the bank limit" in Google Pay, for people and shops alike). So the
+/// app opens empty and the user pastes the copied UPI ID / number there. And
+/// never the bare upi:// link: on iOS that goes to whichever app claimed
+/// "upi" last (WhatsApp, on the user's phone).
+// shortcut: Amazon Pay's and Paytm's links are what payment providers
+// document for iOS; only Google Pay's is confirmed on a device so far.
+Uri handoffUri(UpiApp app) => Uri.parse(switch (app) {
+      UpiApp.gpay => 'gpay://upi/',
+      UpiApp.amazonPay => 'amazonpay://',
+      UpiApp.paytm => 'paytmmp://',
+    });
 
 /// Saves UPI payments as Expenses: ones handed to a payment app from here
 /// (recorded when the user comes back), and ones sent by the iOS Shortcut.
@@ -138,47 +127,68 @@ class UpiRecorder {
   /// or the user walked away); it is dropped instead of recorded.
   static const pendingFor = Duration(minutes: 30);
 
-  /// Opens [app] with the payment. Remembers it first, so it is still recorded
-  /// if iOS kills this app while the payment app is open.
-  Future<bool> pay(UpiApp app, UpiQr qr, double amount,
-      {String? category, String note = ''}) async {
-    final paid = qr.amount ?? amount;
+  /// Opens [app] so the user can scan and pay there. Remembers the hand-off
+  /// first, so on return (even if iOS killed this app meanwhile) the user is
+  /// asked to record it. [payee] is optional: the name from a QR scanned
+  /// here, or a typed UPI ID / number.
+  Future<bool> pay(UpiApp app, {UpiQr? payee}) async {
     await store.setPendingUpi(jsonEncode({
-      'amount': paid,
-      'payee': qr.name,
-      if (category != null) 'category': category,
-      'note': _note(note, 'UPI · ${app.label} · ${qr.vpa}'),
-      'to': qr.vpa,
+      'app': app.name,
+      if (payee != null) 'payee': payee.name,
+      if (payee != null) 'to': payee.vpa,
+      if (payee?.amount != null) 'amount': payee!.amount,
       'at': DateTime.now().millisecondsSinceEpoch,
     }));
-    final opened = await launch(handoffUri(app, qr, paid));
+    final opened = await launch(handoffUri(app));
     if (!opened) await store.setPendingUpi(null);
     return opened;
   }
 
-  /// Records the payment handed off before the user left. Returns what was
-  /// saved, or null when nothing was pending. A failed save stays pending and
-  /// is retried on the next resume.
-  Future<RecordedUpi?> recordPending() async {
+  /// The hand-off waiting for the user to say whether they paid, or null.
+  /// One older than [pendingFor] is dropped: nobody is asked about a payment
+  /// app they opened an hour ago.
+  PendingPayment? get pending {
     final raw = store.pendingUpi;
     if (raw == null) return null;
     final p = jsonDecode(raw) as Map<String, dynamic>;
     final at =
         DateTime.fromMillisecondsSinceEpoch((p['at'] as num?)?.toInt() ?? 0);
-    if (DateTime.now().difference(at) > pendingFor) {
-      await store.setPendingUpi(null);
+    final app = UpiApp.values.where((a) => a.name == p['app']).firstOrNull;
+    if (app == null || DateTime.now().difference(at) > pendingFor) {
+      store.setPendingUpi(null);
       return null;
     }
-    final saved = await save(
-      amount: (p['amount'] as num).toDouble(),
-      payee: p['payee'] as String,
-      category: p['category'] as String?,
+    return PendingPayment(
+      app: app,
+      payee: p['payee'] as String?,
       to: p['to'] as String?,
-      note: p['note'] as String,
+      amount: (p['amount'] as num?)?.toDouble(),
+    );
+  }
+
+  /// The user paid: save it as an expense and forget the hand-off.
+  Future<RecordedUpi> confirm(
+    PendingPayment p, {
+    required double amount,
+    required String payee,
+    String? category,
+    String note = '',
+  }) async {
+    final name = payee.trim();
+    final saved = await save(
+      amount: amount,
+      payee: name.isEmpty ? (p.to ?? 'UPI payment') : name,
+      category: category,
+      to: p.to,
+      note: _note(note,
+          ['UPI', p.app.label, if (p.to != null) p.to!].join(' · ')),
     );
     await store.setPendingUpi(null);
     return saved;
   }
+
+  /// The user didn't pay (cancelled, failed): nothing is saved.
+  Future<void> discard() => store.setPendingUpi(null);
 
   /// Records a payment sent by the Shortcut: `…?amount=250&payee=Shop`
   /// (`accountsapp://expense?…` in the iOS app, `https://<site>/#/expense?…`
@@ -233,6 +243,19 @@ class UpiRecorder {
         r is HistoryRepository ? r.log.entries().firstOrNull?.id : null;
     return RecordedUpi(amount: amount, payee: payee, historyId: historyId);
   }
+}
+
+/// A payment app opened from here, not yet confirmed or discarded.
+class PendingPayment {
+  const PendingPayment({required this.app, this.payee, this.to, this.amount});
+  final UpiApp app;
+
+  /// Name and UPI ID / number, when picked before paying.
+  final String? payee;
+  final String? to;
+
+  /// Fixed by a scanned QR, if it had one.
+  final double? amount;
 }
 
 class RecordedUpi {

@@ -38,8 +38,6 @@ void main() {
       final p = parsePayee(' ravi@okaxis ', 'Ravi')!;
       expect(p.phone, isFalse);
       expect(p.name, 'Ravi');
-      expect(handoffUri(UpiApp.gpay, p, 100).toString(),
-          'gpay://upi/pay?pa=ravi%40okaxis&pn=Ravi&am=100.00&cu=INR');
     });
 
     test('a mobile number, with +91, 0, spaces or dashes', () {
@@ -51,13 +49,6 @@ void main() {
       }
     });
 
-    test('a number opens Google Pay without a payee', () {
-      expect(
-          handoffUri(UpiApp.gpay, parsePayee('9876543210', 'Amma')!, 50)
-              .toString(),
-          'gpay://upi/');
-    });
-
     test('rejects what is neither', () {
       for (final bad in ['', '12345', '5876543210', 'ravi', 'ravi@']) {
         expect(parsePayee(bad, ''), isNull, reason: bad);
@@ -66,7 +57,8 @@ void main() {
   });
 
   group('knownPayees', () {
-    test('newest name wins, one per UPI ID or number, old notes still read', () {
+    test('newest name wins, one per UPI ID or number, old notes still read',
+        () {
       final list = knownPayees([
         // newest first, as the repository returns them
         {'payee': 'Ravi Stores', 'upi_to': 'ravi@okaxis'},
@@ -75,7 +67,9 @@ void main() {
         {'payee': 'shop@ybl', 'upi_to': 'shop@ybl'},
         {'payee': 'Rent', 'note': 'Landlord'},
       ]);
-      expect([for (final k in list) '${k.name}|${k.to}|${k.phone}'], [
+      expect([
+        for (final k in list) '${k.name}|${k.to}|${k.phone}'
+      ], [
         'Ravi Stores|ravi@okaxis|false',
         'Amma|9876543210|true',
       ]);
@@ -83,22 +77,17 @@ void main() {
   });
 
   group('handoffUri', () {
-    final shop = parseUpiQr('upi://pay?pa=shop@okaxis&pn=Ravi%20Stores')!;
-
-    test('opens Google Pay with the typed amount, spaces as %20', () {
-      final uri = handoffUri(UpiApp.gpay, shop, 250).toString();
-      expect(uri, startsWith('gpay://upi/pay?'));
-      expect(uri, contains('pn=Ravi%20Stores'));
-      expect(uri, contains('am=250.00'));
-      expect(uri, contains('cu=INR'));
-    });
-
-    test('never rewrites an amount the QR fixed (merchant signatures)', () {
-      final fixed = parseUpiQr('upi://pay?pa=m@hdfc&am=99&sign=abc')!;
-      final uri = handoffUri(UpiApp.amazonPay, fixed, 5);
-      expect(uri.scheme, 'upi');
-      expect(uri.queryParameters['am'], '99');
-      expect(uri.queryParameters['sign'], 'abc');
+    test('each app opens on its own link, empty, never the bare upi:// one',
+        () {
+      expect(handoffUri(UpiApp.gpay).toString(), 'gpay://upi/');
+      expect(handoffUri(UpiApp.amazonPay).toString(), 'amazonpay://');
+      expect(handoffUri(UpiApp.paytm).toString(), 'paytmmp://');
+      for (final app in UpiApp.values) {
+        expect(handoffUri(app).scheme, isNot('upi'),
+            reason: 'iOS sends upi:// to WhatsApp');
+        expect(handoffUri(app).query, isEmpty,
+            reason: 'banks refuse filled-in payments from other apps');
+      }
     });
   });
 
@@ -128,47 +117,79 @@ void main() {
 
     final shop = parseUpiQr('upi://pay?pa=shop@okaxis&pn=Ravi%20Stores')!;
 
-    test('records the handed-off payment on return, from Indian Bank',
+    test('nothing is saved until the user confirms; then from Indian Bank',
         () async {
-      expect(await recorder().pay(UpiApp.gpay, shop, 250), isTrue);
-      expect(launched.single.scheme, 'gpay');
-      expect(store.read('expenses'), isEmpty, reason: 'not before coming back');
+      expect(await recorder().pay(UpiApp.gpay, payee: shop), isTrue);
+      expect(launched.single.toString(), 'gpay://upi/');
+      expect(store.read('expenses'), isEmpty, reason: 'not before confirming');
 
-      final saved = await recorder().recordPending();
-      expect(saved!.amount, 250);
+      final p = recorder().pending!;
+      expect(p.app, UpiApp.gpay);
+      expect(p.payee, 'Ravi Stores');
+      final saved = await recorder().confirm(p,
+          amount: 250, payee: 'Ravi Stores', category: 'Food', note: 'Lunch');
+      expect(saved.amount, 250);
       final row = store.read('expenses').single;
       expect(row['payee'], 'Ravi Stores');
       expect(row['account'], 'Indian Bank');
-      expect(row['note'], 'UPI · Google Pay · shop@okaxis');
+      expect(row['category'], 'Food');
+      expect(row['note'], 'Lunch · UPI · Google Pay · shop@okaxis');
+      expect(row['upi_to'], 'shop@okaxis');
+      expect(recorder().pending, isNull, reason: 'asked once');
+    });
 
-      expect(await recorder().recordPending(), isNull, reason: 'recorded once');
+    test("\"Didn't pay\" saves nothing", () async {
+      await recorder().pay(UpiApp.amazonPay);
+      await recorder().discard();
+      expect(recorder().pending, isNull);
+      expect(store.read('expenses'), isEmpty);
+    });
+
+    test('paying without picking a payee: name typed on return', () async {
+      await recorder().pay(UpiApp.paytm);
+      final p = recorder().pending!;
+      expect(p.payee, isNull);
+      await recorder().confirm(p, amount: 40, payee: ' Tea stall ');
+      final row = store.read('expenses').single;
+      expect(row['payee'], 'Tea stall');
+      expect(row['note'], 'UPI · Paytm');
+      expect(row.containsKey('upi_to'), isFalse);
     });
 
     test('nothing is pending when the payment app is not installed', () async {
       launchOk = false;
-      expect(await recorder().pay(UpiApp.gpay, shop, 250), isFalse);
-      expect(await recorder().recordPending(), isNull);
+      expect(await recorder().pay(UpiApp.gpay, payee: shop), isFalse);
+      expect(recorder().pending, isNull);
     });
 
-    test('a hand-off older than 30 minutes is dropped, not recorded', () async {
+    test('a hand-off older than 30 minutes is dropped, not asked about',
+        () async {
       await store.setPendingUpi(jsonEncode({
-        'amount': 99,
-        'payee': 'Old',
-        'note': 'UPI',
+        'app': 'gpay',
         'at': DateTime.now()
             .subtract(const Duration(minutes: 31))
             .millisecondsSinceEpoch,
       }));
-      expect(await recorder().recordPending(), isNull);
-      expect(store.pendingUpi, isNull);
+      expect(recorder().pending, isNull);
       expect(store.read('expenses'), isEmpty);
     });
 
-    test('Undo removes a recorded payment', () async {
-      await recorder().pay(UpiApp.amazonPay, shop, 40);
-      final saved = await recorder().recordPending();
-      await repo.undo(saved!.historyId!);
+    test('Undo removes a confirmed payment', () async {
+      await recorder().pay(UpiApp.gpay, payee: shop);
+      final saved = await recorder()
+          .confirm(recorder().pending!, amount: 40, payee: 'Ravi Stores');
+      await repo.undo(saved.historyId!);
       expect(store.read('expenses'), isEmpty);
+    });
+
+    test('a mobile number is remembered with the name typed', () async {
+      await recorder()
+          .pay(UpiApp.gpay, payee: parsePayee('9876543210', 'Amma')!);
+      await recorder().confirm(recorder().pending!,
+          amount: 500, payee: 'Amma', note: 'Home');
+      final row = store.read('expenses').single;
+      expect(row['note'], 'Home · UPI · Google Pay · 9876543210');
+      expect(knownPayees(store.read('expenses')).single.name, 'Amma');
     });
 
     test('Shortcut link records amount and payee', () async {
@@ -178,27 +199,6 @@ void main() {
       final row = store.read('expenses').single;
       expect(row['payee'], 'Tea Shop');
       expect(row['account'], 'Indian Bank');
-    });
-
-    test('category and note typed before paying are saved', () async {
-      await recorder()
-          .pay(UpiApp.gpay, shop, 80, category: 'Food', note: 'Lunch');
-      await recorder().recordPending();
-      final row = store.read('expenses').single;
-      expect(row['category'], 'Food');
-      expect(row['note'], 'Lunch · UPI · Google Pay · shop@okaxis');
-    });
-
-    test('paying a number records it with the typed name', () async {
-      await recorder().pay(UpiApp.gpay, parsePayee('9876543210', 'Amma')!, 500,
-          category: 'General', note: 'Home');
-      await recorder().recordPending();
-      final row = store.read('expenses').single;
-      expect(row['payee'], 'Amma');
-      expect(row['amount'], 500);
-      expect(row['note'], 'Home · UPI · Google Pay · 9876543210');
-      expect(row['upi_to'], '9876543210');
-      expect(knownPayees(store.read('expenses')).single.name, 'Amma');
     });
 
     test('Shortcut link can carry category and note', () async {

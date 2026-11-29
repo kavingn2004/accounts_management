@@ -2,6 +2,7 @@ import 'package:accounts_app/core/theme.dart';
 import 'package:accounts_app/data/history.dart';
 import 'package:accounts_app/data/local_repository.dart';
 import 'package:accounts_app/data/local_store.dart';
+import 'package:accounts_app/features/upi/record_payment_sheet.dart';
 import 'package:accounts_app/features/upi/upi_pay_screen.dart';
 import 'package:accounts_app/services/providers.dart';
 import 'package:accounts_app/services/upi/upi_payment.dart';
@@ -11,9 +12,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
-  testWidgets('UPI ID → details → opening screen → payment app', (t) async {
-    // Tall enough that the whole category menu, with "Add category" at the
-    // bottom, is on screen.
+  testWidgets('pick a UPI ID (optional) → opening screen → payment app',
+      (t) async {
     t.view.physicalSize = const Size(800, 2400);
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
@@ -48,6 +48,11 @@ void main() {
     await t.tap(find.text('open'));
     await t.pumpAndSettle();
 
+    // The main action: the three payment apps. Picking a payee is optional.
+    // (Paytm's tile lettermark also reads "Paytm".)
+    for (final app in ['Google Pay', 'Amazon Pay', 'Paytm']) {
+      expect(find.text(app), findsWidgets);
+    }
     expect(find.text('Scan QR'), findsOneWidget);
     expect(find.text('Mobile number'), findsOneWidget);
     expect(find.text('UPI ID'), findsOneWidget);
@@ -65,42 +70,97 @@ void main() {
     await t.tap(find.text('Next'));
     await t.pumpAndSettle();
 
-    await t.enterText(find.byType(TextField).first, '250');
+    // The payee shows as a card; no amount is asked before paying.
+    expect(find.text('Ravi Stores'), findsOneWidget);
+    expect(find.text('ravi@okaxis'), findsOneWidget);
+    expect(find.textContaining('the UPI ID copied'), findsOneWidget);
+    expect(find.text('Amount'), findsNothing);
 
-    // Add a new category from the dropdown; it is selected and remembered.
-    await t.tap(find.text('General'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Add category').last);
-    await t.pumpAndSettle();
-    await t.enterText(find.widgetWithText(TextField, 'Name'), 'Pets');
-    await t.tap(find.text('Add'));
-    await t.pumpAndSettle();
-    expect(find.text('Pets'), findsOneWidget);
-    expect(store.customCategories('expenses'), ['Pets']);
-    expect(find.text('Pay with Paytm'), findsOneWidget);
-    await t.ensureVisible(find.text('Pay with Google Pay'));
-    await t.pumpAndSettle();
-    await t.tap(find.text('Pay with Google Pay'));
-    await t.pump();
-    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('Google Pay'));
+    for (var i = 0; i < 5; i++) {
+      await t.pump(const Duration(milliseconds: 100));
+    }
     expect(find.text('Opening Google Pay…'), findsOneWidget);
     expect(find.text('to Ravi Stores'), findsOneWidget);
     expect(launched, isEmpty, reason: 'hand-off waits for the animation');
 
     await t.pump(const Duration(milliseconds: 1300));
     await t.pump(const Duration(milliseconds: 500));
-    expect(launched.single.scheme, 'gpay');
-    expect(store.pendingUpi, contains('"category":"Pets"'));
+    expect(launched.single.toString(), 'gpay://upi/');
+    expect(store.pendingUpi, contains('"to":"ravi@okaxis"'));
+    expect(store.read('expenses'), isEmpty, reason: 'saved only on confirm');
     expect(find.text('open'), findsOneWidget,
         reason: 'back to where Pay began');
   });
 
-  testWidgets('a UPI ID paid before fills in its name',
+  testWidgets('the "did you pay?" card: Save needs an amount, skip saves none',
       (t) async {
+    t.view.physicalSize = const Size(800, 2400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final store = LocalStore(await SharedPreferences.getInstance());
+    final repo = HistoryRepository(LocalRepository(store), HistoryLog(store));
+    final results = <PaymentDetails?>[];
+    const pending = PendingPayment(
+        app: UpiApp.gpay, payee: 'Ravi Stores', to: 'ravi@okaxis');
+    await t.pumpWidget(ProviderScope(
+      overrides: [
+        localStoreProvider.overrideWithValue(store),
+        repoProvider.overrideWithValue(repo),
+      ],
+      child: MaterialApp(
+        theme: AppTheme.light,
+        home: Builder(
+          builder: (ctx) => TextButton(
+            onPressed: () async =>
+                results.add(await askRecordPayment(ctx, pending)),
+            child: const Text('ask'),
+          ),
+        ),
+      ),
+    ));
+
+    await t.tap(find.text('ask'));
+    await t.pumpAndSettle();
+    expect(find.text('Did you pay in Google Pay?'), findsOneWidget);
+    expect(
+        t
+            .widget<TextField>(find.widgetWithText(TextField, 'Paid to'))
+            .controller!
+            .text,
+        'Ravi Stores');
+
+    await t.tap(find.text('Save'));
+    await t.pump();
+    expect(find.text('Enter the amount you paid'), findsOneWidget);
+
+    await t.enterText(find.widgetWithText(TextField, 'Amount paid'), '250');
+    await t.enterText(find.widgetWithText(TextField, 'Note'), 'Lunch');
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(results.single!.amount, 250);
+    expect(results.single!.payee, 'Ravi Stores');
+    expect(results.single!.category, 'General');
+    expect(results.single!.note, 'Lunch');
+
+    await t.tap(find.text('ask'));
+    await t.pumpAndSettle();
+    await t.tap(find.text("Didn't pay"));
+    await t.pumpAndSettle();
+    expect(results.last, isNull);
+  });
+
+  testWidgets('a UPI ID paid before fills in its name', (t) async {
     SharedPreferences.setMockInitialValues({});
     final store = LocalStore(await SharedPreferences.getInstance());
     await store.write('expenses', [
-      {'id': '1', 'payee': 'Ravi Stores', 'amount': 50, 'upi_to': 'ravi@okaxis'},
+      {
+        'id': '1',
+        'payee': 'Ravi Stores',
+        'amount': 50,
+        'upi_to': 'ravi@okaxis'
+      },
     ]);
     final repo = HistoryRepository(LocalRepository(store), HistoryLog(store));
     await t.pumpWidget(ProviderScope(
@@ -119,8 +179,7 @@ void main() {
     await t.enterText(find.byType(TextField).first, 'ravi@okaxis');
     await t.pump();
     expect(find.text('From your past payments'), findsOneWidget);
-    expect(
-        t.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
+    expect(t.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
         'Ravi Stores');
   });
 }

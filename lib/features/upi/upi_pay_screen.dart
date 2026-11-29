@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -5,14 +7,13 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../../core/formatters.dart';
 import '../../core/theme.dart';
-import '../common/category_dropdown.dart';
-import '../registry.dart';
 import '../../services/providers.dart';
 import '../../services/upi/upi_payment.dart';
 
-/// Pay by UPI: pick how to name the payee (scan, mobile number, UPI ID), fill
-/// amount / category / note, then hand off to Google Pay or Amazon Pay. The
-/// Expense is saved when the user comes back (see AccountsApp).
+/// Pay by UPI: open Google Pay / Amazon Pay / Paytm and pay there (scanning
+/// the shop's QR in that app). Picking the payee here first is optional; it
+/// fills in the name later and copies their UPI ID / number to paste. On
+/// return the user is asked whether they paid (see AccountsApp).
 class UpiPayScreen extends ConsumerStatefulWidget {
   const UpiPayScreen({super.key});
 
@@ -23,39 +24,25 @@ class UpiPayScreen extends ConsumerStatefulWidget {
 enum _PayeeKind { mobile, upiId }
 
 class _UpiPayScreenState extends ConsumerState<UpiPayScreen> {
+  /// Who is being paid, when picked here (optional).
   UpiQr? _qr;
   bool _scanning = false;
   bool _notUpi = false;
-  final _amount = TextEditingController();
-  final _note = TextEditingController();
-  String _category = expenseCategories.first;
 
-  bool get _atStart => _qr == null && !_scanning;
-
-  @override
-  void dispose() {
-    _amount.dispose();
-    _note.dispose();
-    super.dispose();
-  }
-
-  /// Back from the scanner or the form returns to the three choices.
-  void _restart() => setState(() {
-        _qr = null;
+  /// Back out of the scanner to the main screen.
+  void _stopScanning() => setState(() {
         _scanning = false;
         _notUpi = false;
-        _amount.clear();
       });
 
   void _onDetect(BarcodeCapture capture) {
-    if (_qr != null) return;
+    if (!_scanning) return;
     for (final code in capture.barcodes) {
       final qr = parseUpiQr(code.rawValue ?? '');
       if (qr != null) {
         setState(() {
           _qr = qr;
           _scanning = false;
-          if (qr.amount != null) _amount.text = qr.amount!.toStringAsFixed(2);
         });
         return;
       }
@@ -186,25 +173,23 @@ class _UpiPayScreenState extends ConsumerState<UpiPayScreen> {
   }
 
   Future<void> _pay(UpiApp app) async {
-    final qr = _qr!;
-    final amount = qr.amount ?? double.tryParse(_amount.text.trim());
+    final qr = _qr;
     final messenger = ScaffoldMessenger.of(context);
-    if (amount == null || amount <= 0) {
-      messenger.showSnackBar(const SnackBar(content: Text('Enter an amount')));
-      return;
+    // The payment app opens empty (banks refuse filled-in payments from other
+    // apps). A payee picked here goes on the clipboard to paste there.
+    // Started inside the tap (Safari only copies on a user action) but not
+    // awaited: a refused copy must not stop the payment; the ID is on screen.
+    if (qr != null) {
+      unawaited(Clipboard.setData(ClipboardData(text: qr.vpa))
+          .catchError((Object _) {}));
     }
-    // Google Pay can't be told a number, so hand it over on the clipboard.
-    if (qr.phone) await Clipboard.setData(ClipboardData(text: qr.vpa));
-    if (!mounted) return;
     final opened = await Navigator.of(context).push<bool>(PageRouteBuilder(
       transitionDuration: const Duration(milliseconds: 250),
       pageBuilder: (_, __, ___) => _OpeningApp(
         app: app,
-        payee: qr.name,
-        amount: amount,
-        open: () => ref
-            .read(upiRecorderProvider)
-            .pay(app, qr, amount, category: _category, note: _note.text),
+        payee: qr?.name,
+        amount: qr?.amount,
+        open: () => ref.read(upiRecorderProvider).pay(app, payee: qr),
       ),
       transitionsBuilder: (_, a, __, child) =>
           FadeTransition(opacity: a, child: child),
@@ -220,57 +205,124 @@ class _UpiPayScreenState extends ConsumerState<UpiPayScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final qr = _qr;
     return PopScope(
-      canPop: _atStart,
+      canPop: !_scanning,
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _restart();
+        if (!didPop) _stopScanning();
       },
       child: Scaffold(
         appBar: AppBar(title: const Text('Pay')),
-        body: qr != null
-            ? _details(qr)
-            : _scanning
-                ? _scanner()
-                : _choices(),
+        body: _scanning ? _scanner() : _main(),
       ),
     );
   }
 
-  Widget _choices() {
+  Widget _main() {
     final c = context.colors;
+    final qr = _qr;
     return ListView(
       padding: const EdgeInsets.all(AppTheme.screenPad),
       children: [
-        Text('Who are you paying?', style: context.text.titleMedium),
-        const SizedBox(height: 16),
+        Text('Pay with', style: context.text.titleMedium),
+        const SizedBox(height: 12),
         Row(
           children: [
-            _PayTile(
-              icon: Icons.qr_code_scanner,
-              label: 'Scan QR',
-              onTap: () => setState(() => _scanning = true),
-            ),
-            const SizedBox(width: 12),
-            _PayTile(
-              icon: Icons.phone_iphone,
-              label: 'Mobile number',
-              onTap: () => _enterPayee(_PayeeKind.mobile),
-            ),
-            const SizedBox(width: 12),
-            _PayTile(
-              icon: Icons.alternate_email,
-              label: 'UPI ID',
-              onTap: () => _enterPayee(_PayeeKind.upiId),
-            ),
+            for (final app in UpiApp.values) ...[
+              if (app != UpiApp.values.first) const SizedBox(width: 12),
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(AppTheme.rCard),
+                  onTap: () => _pay(app),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Column(
+                      children: [
+                        _Tile.app(app),
+                        const SizedBox(height: 8),
+                        Text(app.label,
+                            textAlign: TextAlign.center,
+                            style: context.text.labelMedium),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
-        const SizedBox(height: 20),
+        const SizedBox(height: 12),
         Text(
-          'You pay in Google Pay or Amazon Pay. The expense is saved here '
-          'when you come back, with Undo if you cancelled.',
+          qr == null
+              ? 'Scan the QR and pay in the app as usual. When you come back, '
+                  'you\'ll be asked to save the payment.'
+              : 'The app opens with ${qr.phone ? 'the number' : 'the UPI ID'} '
+                  'copied: paste it there (or scan the QR in the app), pay, '
+                  'then come back to save it.',
           style: context.text.bodySmall?.copyWith(color: c.textSecondary),
         ),
+        const SizedBox(height: 28),
+        if (qr != null)
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              border: Border.all(color: c.border),
+              borderRadius: BorderRadius.circular(AppTheme.rCard),
+            ),
+            child: Row(
+              children: [
+                _Initial(qr.name),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(qr.name,
+                          style: context.text.titleSmall,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis),
+                      Text(qr.vpa,
+                          style: context.text.bodySmall
+                              ?.copyWith(color: c.textSecondary)),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Clear',
+                  icon: const Icon(Icons.close, size: 20),
+                  onPressed: () => setState(() => _qr = null),
+                ),
+              ],
+            ),
+          )
+        else ...[
+          Text('Paying someone specific? (optional)',
+              style: context.text.titleSmall),
+          const SizedBox(height: 4),
+          Text('Fills in their name when you save, and copies their UPI ID.',
+              style: context.text.bodySmall?.copyWith(color: c.textSecondary)),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              _PayTile(
+                icon: Icons.qr_code_scanner,
+                label: 'Scan QR',
+                onTap: () => setState(() => _scanning = true),
+              ),
+              const SizedBox(width: 12),
+              _PayTile(
+                icon: Icons.phone_iphone,
+                label: 'Mobile number',
+                onTap: () => _enterPayee(_PayeeKind.mobile),
+              ),
+              const SizedBox(width: 12),
+              _PayTile(
+                icon: Icons.alternate_email,
+                label: 'UPI ID',
+                onTap: () => _enterPayee(_PayeeKind.upiId),
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -294,62 +346,6 @@ class _UpiPayScreenState extends ConsumerState<UpiPayScreen> {
             ),
           ),
         ),
-      ],
-    );
-  }
-
-  Widget _details(UpiQr qr) {
-    return ListView(
-      padding: const EdgeInsets.all(AppTheme.screenPad),
-      children: [
-        Text(qr.name, style: Theme.of(context).textTheme.titleLarge),
-        Text(qr.vpa),
-        const SizedBox(height: 16),
-        TextField(
-          controller: _amount,
-          autofocus: qr.amount == null,
-          // A QR that fixes the amount can't be changed.
-          readOnly: qr.amount != null,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          inputFormatters: [
-            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-          ],
-          decoration: InputDecoration(
-            labelText: 'Amount',
-            helperText: qr.amount != null
-                ? 'Fixed by the QR: ${money(qr.amount)}'
-                : null,
-          ),
-        ),
-        const SizedBox(height: 12),
-        CategoryDropdown(
-          table: 'expenses',
-          value: _category,
-          onChanged: (v) => setState(() => _category = v ?? _category),
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          controller: _note,
-          textCapitalization: TextCapitalization.sentences,
-          decoration: const InputDecoration(labelText: 'Note'),
-        ),
-        const SizedBox(height: 24),
-        if (qr.phone)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 12),
-            child: Text(
-              'Google Pay opens with the number copied: choose '
-              '"Pay phone number" and paste it.',
-            ),
-          ),
-        for (final app in qr.phone ? [UpiApp.gpay] : UpiApp.values)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: FilledButton(
-              onPressed: () => _pay(app),
-              child: Text('Pay with ${app.label}'),
-            ),
-          ),
       ],
     );
   }
@@ -418,14 +414,16 @@ class _PayTile extends StatelessWidget {
 class _OpeningApp extends StatefulWidget {
   const _OpeningApp({
     required this.app,
-    required this.payee,
-    required this.amount,
+    this.payee,
+    this.amount,
     required this.open,
   });
 
   final UpiApp app;
-  final String payee;
-  final double amount;
+
+  /// Shown when picked before paying; otherwise the amount is asked on return.
+  final String? payee;
+  final double? amount;
   final Future<bool> Function() open;
 
   @override
@@ -507,15 +505,23 @@ class _OpeningAppState extends State<_OpeningApp>
                 ),
               ),
               const SizedBox(height: 8),
-              Text(money(widget.amount),
-                  style: AppTheme.display(40, height: 48, color: fg)),
-              const SizedBox(height: 6),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 24),
-                child: Text('to ${widget.payee}',
-                    textAlign: TextAlign.center,
-                    style: context.text.titleMedium?.copyWith(color: fg)),
-              ),
+              Text(
+                  widget.amount != null
+                      ? money(widget.amount)
+                      : 'Scan & pay in ${widget.app.label}',
+                  textAlign: TextAlign.center,
+                  style: widget.amount != null
+                      ? AppTheme.display(40, height: 48, color: fg)
+                      : context.text.headlineSmall?.copyWith(color: fg)),
+              if (widget.payee != null) ...[
+                const SizedBox(height: 6),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 24),
+                  child: Text('to ${widget.payee}',
+                      textAlign: TextAlign.center,
+                      style: context.text.titleMedium?.copyWith(color: fg)),
+                ),
+              ],
               const SizedBox(height: 28),
               Text('Opening $name…',
                   style: context.text.bodyLarge

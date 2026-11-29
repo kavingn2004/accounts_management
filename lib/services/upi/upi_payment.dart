@@ -131,12 +131,17 @@ class UpiRecorder {
   /// first, so on return (even if iOS killed this app meanwhile) the user is
   /// asked to record it. [payee] is optional: the name from a QR scanned
   /// here, or a typed UPI ID / number.
-  Future<bool> pay(UpiApp app, {UpiQr? payee}) async {
+  ///
+  /// [amount], typed here before paying, can't be passed to the payment app
+  /// (banks refuse pre-filled payments); it only fills the "did you pay?"
+  /// card on return. A QR that fixes its own amount wins.
+  Future<bool> pay(UpiApp app, {UpiQr? payee, double? amount}) async {
+    final known = payee?.amount ?? amount;
     await store.setPendingUpi(jsonEncode({
       'app': app.name,
       if (payee != null) 'payee': payee.name,
       if (payee != null) 'to': payee.vpa,
-      if (payee?.amount != null) 'amount': payee!.amount,
+      if (known != null && known > 0) 'amount': known,
       'at': DateTime.now().millisecondsSinceEpoch,
     }));
     final opened = await launch(handoffUri(app));

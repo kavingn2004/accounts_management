@@ -26,6 +26,21 @@ enum _PayeeKind { mobile, upiId }
 class _UpiPayScreenState extends ConsumerState<UpiPayScreen> {
   /// Who is being paid, when picked here (optional).
   UpiQr? _qr;
+
+  /// Optional: typed here so the "did you pay?" card needs only Save.
+  final _amount = TextEditingController();
+
+  @override
+  void dispose() {
+    _amount.dispose();
+    super.dispose();
+  }
+
+  double? get _typedAmount {
+    final v = double.tryParse(_amount.text.trim());
+    return v != null && v > 0 ? v : null;
+  }
+
   bool _scanning = false;
   bool _notUpi = false;
 
@@ -43,6 +58,7 @@ class _UpiPayScreenState extends ConsumerState<UpiPayScreen> {
         setState(() {
           _qr = qr;
           _scanning = false;
+          if (qr.amount != null) _amount.text = qr.amount!.toStringAsFixed(2);
         });
         return;
       }
@@ -188,8 +204,10 @@ class _UpiPayScreenState extends ConsumerState<UpiPayScreen> {
       pageBuilder: (_, __, ___) => _OpeningApp(
         app: app,
         payee: qr?.name,
-        amount: qr?.amount,
-        open: () => ref.read(upiRecorderProvider).pay(app, payee: qr),
+        amount: qr?.amount ?? _typedAmount,
+        open: () => ref
+            .read(upiRecorderProvider)
+            .pay(app, payee: qr, amount: _typedAmount),
       ),
       transitionsBuilder: (_, a, __, child) =>
           FadeTransition(opacity: a, child: child),
@@ -223,6 +241,23 @@ class _UpiPayScreenState extends ConsumerState<UpiPayScreen> {
     return ListView(
       padding: const EdgeInsets.all(AppTheme.screenPad),
       children: [
+        TextField(
+          controller: _amount,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          inputFormatters: [
+            FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+          ],
+          // A QR that fixes its own amount shows it and can't be changed.
+          readOnly: qr?.amount != null,
+          decoration: const InputDecoration(
+            labelText: 'Amount (optional)',
+            prefixText: '₹ ',
+            helperText: 'Saved with the payment. Enter it in the payment app '
+                'too: it can\'t be filled in there for you.',
+            helperMaxLines: 2,
+          ),
+        ),
+        const SizedBox(height: 24),
         Text('Pay with', style: context.text.titleMedium),
         const SizedBox(height: 12),
         Row(
@@ -289,7 +324,11 @@ class _UpiPayScreenState extends ConsumerState<UpiPayScreen> {
                 IconButton(
                   tooltip: 'Clear',
                   icon: const Icon(Icons.close, size: 20),
-                  onPressed: () => setState(() => _qr = null),
+                  onPressed: () => setState(() {
+                    // An amount the QR fixed goes with it.
+                    if (_qr?.amount != null) _amount.clear();
+                    _qr = null;
+                  }),
                 ),
               ],
             ),

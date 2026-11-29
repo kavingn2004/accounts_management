@@ -70,4 +70,32 @@ void main() {
     await leaveAndReturn(t);
     expect(find.text('Did you pay in Google Pay?'), findsNothing);
   });
+
+  testWidgets('an amount typed before paying is already in the card',
+      (t) async {
+    t.view.physicalSize = const Size(800, 2400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await E2E.launch(t);
+    await E2E.lastStore!.setPendingUpi(jsonEncode({
+      'app': 'paytm',
+      'amount': 75,
+      'at': DateTime.now().millisecondsSinceEpoch,
+    }));
+    await leaveAndReturn(t);
+    expect(
+        t
+            .widget<TextField>(find.widgetWithText(TextField, 'Amount paid'))
+            .controller!
+            .text,
+        '75.00');
+    await t.enterText(find.widgetWithText(TextField, 'Paid to'), 'Tea stall');
+    await t.tap(find.text('Save'));
+    await t.pumpAndSettle();
+    expect(
+        E2E.lastStore!
+            .read('expenses')
+            .any((r) => r['payee'] == 'Tea stall' && r['amount'] == 75),
+        isTrue);
+  });
 }

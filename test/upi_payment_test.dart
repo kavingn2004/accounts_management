@@ -138,6 +138,19 @@ void main() {
       expect(recorder().pending, isNull, reason: 'asked once');
     });
 
+    test('an amount typed before paying fills the card; a QR amount wins',
+        () async {
+      await recorder().pay(UpiApp.gpay, amount: 250);
+      expect(recorder().pending!.amount, 250);
+      await recorder().pay(UpiApp.gpay,
+          payee: parseUpiQr('upi://pay?pa=m@hdfc&am=99')!, amount: 250);
+      expect(recorder().pending!.amount, 99);
+      await recorder().pay(UpiApp.gpay, amount: 0);
+      expect(recorder().pending!.amount, isNull);
+      expect(launched.every((u) => u.query.isEmpty), isTrue,
+          reason: 'the amount is never sent to the payment app');
+    });
+
     test("\"Didn't pay\" saves nothing", () async {
       await recorder().pay(UpiApp.amazonPay);
       await recorder().discard();

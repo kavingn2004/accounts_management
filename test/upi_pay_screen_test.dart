@@ -11,6 +11,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+/// The n-th text field inside the open pop-up (not the Pay screen behind it).
+Finder _dialogField(int n) => find
+    .descendant(of: find.byType(AlertDialog), matching: find.byType(TextField))
+    .at(n);
+
 void main() {
   testWidgets('pick a UPI ID (optional) → opening screen → payment app',
       (t) async {
@@ -60,13 +65,13 @@ void main() {
     await t.tap(find.text('UPI ID'));
     await t.pumpAndSettle();
     // A mobile number in the UPI ID box is rejected.
-    await t.enterText(find.byType(TextField).first, '9876543210');
+    await t.enterText(_dialogField(0), '9876543210');
     await t.tap(find.text('Next'));
     await t.pump();
     expect(find.text('Enter a UPI ID like name@okaxis'), findsOneWidget);
 
-    await t.enterText(find.byType(TextField).first, 'ravi@okaxis');
-    await t.enterText(find.byType(TextField).at(1), 'Ravi Stores');
+    await t.enterText(_dialogField(0), 'ravi@okaxis');
+    await t.enterText(_dialogField(1), 'Ravi Stores');
     await t.tap(find.text('Next'));
     await t.pumpAndSettle();
 
@@ -74,7 +79,8 @@ void main() {
     expect(find.text('Ravi Stores'), findsOneWidget);
     expect(find.text('ravi@okaxis'), findsOneWidget);
     expect(find.textContaining('the UPI ID copied'), findsOneWidget);
-    expect(find.text('Amount'), findsNothing);
+    await t.enterText(
+        find.widgetWithText(TextField, 'Amount (optional)'), '250');
 
     await t.tap(find.text('Google Pay'));
     for (var i = 0; i < 5; i++) {
@@ -82,12 +88,14 @@ void main() {
     }
     expect(find.text('Opening Google Pay…'), findsOneWidget);
     expect(find.text('to Ravi Stores'), findsOneWidget);
+    expect(find.textContaining('250'), findsWidgets);
     expect(launched, isEmpty, reason: 'hand-off waits for the animation');
 
     await t.pump(const Duration(milliseconds: 1300));
     await t.pump(const Duration(milliseconds: 500));
     expect(launched.single.toString(), 'gpay://upi/');
     expect(store.pendingUpi, contains('"to":"ravi@okaxis"'));
+    expect(store.pendingUpi, contains('"amount":250'));
     expect(store.read('expenses'), isEmpty, reason: 'saved only on confirm');
     expect(find.text('open'), findsOneWidget,
         reason: 'back to where Pay began');
@@ -176,10 +184,10 @@ void main() {
 
     await t.tap(find.text('UPI ID'));
     await t.pumpAndSettle();
-    await t.enterText(find.byType(TextField).first, 'ravi@okaxis');
+    await t.enterText(_dialogField(0), 'ravi@okaxis');
     await t.pump();
     expect(find.text('From your past payments'), findsOneWidget);
-    expect(t.widget<TextField>(find.byType(TextField).at(1)).controller!.text,
+    expect(t.widget<TextField>(_dialogField(1)).controller!.text,
         'Ravi Stores');
   });
 }
